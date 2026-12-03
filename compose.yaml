@@ -41,7 +41,7 @@ services:
     depends_on:
       zot-init: {condition: service_completed_successfully}
   registry:
-    image: envoyproxy/envoy:v1.36.4
+    image: envoyproxy/envoy:v1.40.2
     command: ["envoy", "-c", "/etc/envoy/envoy.yaml", "--log-level", "warn"]
     ports: ["127.0.0.1:5001:8080"]
     volumes:

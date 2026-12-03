@@ -80,7 +80,7 @@ services:
       zot-init: {condition: service_completed_successfully, restart: true}
     restart: unless-stopped
   registry:
-    image: envoyproxy/envoy:v1.36.4
+    image: envoyproxy/envoy:v1.40.2
     command: ["envoy", "-c", "/etc/envoy/envoy.yaml", "--log-level", "warn"]
     volumes:
       - envoy-config:/etc/envoy:ro
