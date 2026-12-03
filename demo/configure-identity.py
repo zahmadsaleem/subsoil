@@ -82,6 +82,12 @@ def configure():
                 raise ValueError("smtp.json must set host and from")
 
     realm = BRANDING.copy()
+    attributes = admin().get("attributes") or {}
+    mapper_setting = "allowedProtocolMapperTypesForClientAdministrators"
+    allowed_mappers = set(filter(None, (attributes.get(mapper_setting) or "").split(",")))
+    allowed_mappers.update(("oidc-sub-mapper", "subsoil-demo-registry-token"))
+    attributes[mapper_setting] = ",".join(sorted(allowed_mappers))
+    realm["attributes"] = attributes
     if smtp:
         # Existing fixture accounts are managed by the demo and keep their login.
         for name in ("reader", "writer"):
@@ -118,6 +124,8 @@ def configure():
     admin(registrar_path + "/scope-mappings" + management_path, "POST", [
         admin(management_path + "/roles/manage-clients"),
     ])
+    scopes = {scope["name"]: scope for scope in admin("/client-scopes")}
+    admin(registrar_path + "/default-client-scopes/" + scopes["kc-admin-api"]["id"], "PUT")
     mapper_path = registrar_path + "/protocol-mappers/models"
     mappers = admin(mapper_path)
     ensure_subject(mapper_path, mappers)
@@ -146,7 +154,6 @@ def configure():
         browser["redirectUris"] = callbacks
         admin(browser_path, "PUT", browser)
 
-    scopes = {scope["name"]: scope for scope in admin("/client-scopes")}
     for name, label in (
         ("workspace:read", "Read files in your demo workspace"),
         ("workspace:write", "Publish versions in your demo workspace"),
