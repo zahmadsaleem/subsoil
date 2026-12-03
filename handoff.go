@@ -12,11 +12,12 @@ import (
 )
 
 type launchRequest struct {
-	ApplicationID string `json:"application_id"`
-	Repository    string `json:"repository"`
-	Reference     string `json:"reference"`
-	Intent        string `json:"intent"`
-	Layer         *int   `json:"layer,omitempty"`
+	ApplicationID    string `json:"application_id"`
+	Repository       string `json:"repository"`
+	Reference        string `json:"reference"`
+	Intent           string `json:"intent"`
+	Layer            *int   `json:"layer,omitempty"`
+	allowDestination bool
 }
 
 type source struct {
@@ -26,9 +27,15 @@ type source struct {
 }
 
 type handoff struct {
-	Protocol string `json:"protocol"`
-	Source   source `json:"source"`
-	Intent   string `json:"intent"`
+	Protocol    string       `json:"protocol"`
+	Source      source       `json:"source"`
+	Intent      string       `json:"intent"`
+	Destination *destination `json:"destination,omitempty"`
+}
+
+type destination struct {
+	Registry   string `json:"registry"`
+	Repository string `json:"repository"`
 }
 
 type appMatch struct {
@@ -53,7 +60,13 @@ func parseLayer(query url.Values) (*int, *apiError) {
 
 func (s *service) availableApps(ctx context.Context, token, repo string) ([]application, *apiError) {
 	if !strings.HasPrefix(repo, "workspaces/") {
-		return s.config.Applications, nil
+		if repo == cdeProjectRepo {
+			return s.config.Applications, nil
+		}
+		apps := slices.DeleteFunc(slices.Clone(s.config.Applications), func(app application) bool {
+			return app.FirstParty != nil
+		})
+		return apps, nil
 	}
 	if s.identity == nil {
 		return nil, nil
@@ -69,7 +82,7 @@ func (s *service) availableApps(ctx context.Context, token, repo string) ([]appl
 	if err != nil {
 		return nil, unavailable()
 	}
-	var apps []application
+	apps := s.firstPartyApps()
 	for _, app := range registrations {
 		if app.LaunchURL != "" {
 			apps = append(apps, application{
@@ -88,14 +101,21 @@ func matchingApps(apps []application, manifest releaseManifest, layer *int) ([]a
 	for _, app := range apps {
 		match := appMatch{application: app}
 		if layer == nil {
+			if app.FirstParty != nil && !firstPartyPackageCompatible(manifest) {
+				continue
+			}
 			for _, entry := range app.Handles {
 				if entry.ArtifactType == manifest.ArtifactType {
 					match.intents = append(match.intents, entry.Intents...)
 				}
 			}
 		} else {
+			selected := manifest.Layers[*layer]
+			if app.FirstParty != nil && (appOutputTypes[manifest.ArtifactType] || !validFileDescriptor(selected)) {
+				continue
+			}
 			for _, entry := range app.FileHandles {
-				if entry.MediaType == manifest.Layers[*layer].MediaType {
+				if entry.MediaType == selected.MediaType {
 					match.intents = append(match.intents, entry.Intents...)
 				}
 			}
@@ -190,11 +210,15 @@ func (s *service) launchURL(ctx context.Context, token string, req launchRequest
 			continue
 		}
 		target, _ := url.Parse(app.LaunchURL) // Checked when loading the configuration.
-		data, _ := json.Marshal(handoff{
+		message := handoff{
 			Protocol: handoffProtocol,
 			Source:   source{Registry: s.config.Registry, Repository: req.Repository, Digest: fingerprint},
 			Intent:   req.Intent,
-		})
+		}
+		if app.FirstParty != nil && req.allowDestination && req.Intent == "edit" && canPush(token, req.Repository) {
+			message.Destination = &destination{s.config.Registry, req.Repository}
+		}
+		data, _ := json.Marshal(message)
 		target.Fragment = "handoff=" + base64.RawURLEncoding.EncodeToString(data)
 		if req.Layer != nil {
 			target.RawQuery = url.Values{"layer": {strconv.Itoa(*req.Layer)}}.Encode()

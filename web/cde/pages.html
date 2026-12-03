@@ -51,8 +51,8 @@
         </div>
       </div>
       <nav aria-label="Files and workspaces">
-        <a href="/projects/riverside/files"{{if not .Workspace}} aria-current="page"{{end}}>Project files</a>
-        {{if .WorkspaceEnabled}}<a href="/my-workspace"{{if .Workspace}} aria-current="page"{{end}}>My workspace</a>{{end}}
+        <a href="/projects/riverside/files"{{if and (not .Workspace) (not .Connect)}} aria-current="page"{{end}}>Project files</a>
+        {{if .WorkspaceEnabled}}<a href="/my-workspace"{{if and .Workspace (not .Connect)}} aria-current="page"{{end}}>My workspace</a>{{end}}
       </nav>
     </aside>
     {{template "work-area" .}}
@@ -63,7 +63,7 @@
 
 {{define "work-area"}}
 <main id="work-area" class="work-area" tabindex="-1">
-  {{if not .Workspace}}<p class="breadcrumb">Riverside <span aria-hidden="true">/</span> Files</p>{{end}}
+  {{if and (not .Workspace) (not .Connect)}}<p class="breadcrumb">Riverside <span aria-hidden="true">/</span> Files</p>{{end}}
   <div class="page-header">
     <h1>{{.Title}}</h1>
     {{if .WorkspaceAppsURL}}<a class="button" href="{{.WorkspaceAppsURL}}">Workspace apps</a>{{end}}
@@ -75,6 +75,8 @@
     </div>
   {{else if .AppSettings}}
     {{template "apps" .}}
+  {{else if .Connect}}
+    {{template "connect" .}}
   {{else if .CanSetUp}}
     <section class="empty">
       <h2>Set up your workspace</h2>
@@ -179,6 +181,43 @@
     </div>
   {{end}}
 </main>
+{{end}}
+
+{{define "connect"}}
+  {{with .Connect}}
+    {{if .ProjectName}}
+      <h2>{{.ProjectName}}</h2>
+      <p><a href="{{$.Path}}">Choose another project</a></p>
+      {{if .Releases}}
+        <table>
+          <thead><tr><th scope="col">Version</th><th scope="col">Open</th></tr></thead>
+          <tbody>
+          {{range .Releases}}
+            <tr>
+              <td><strong>{{.Name}}</strong><span class="file-type">{{.Version}}</span></td>
+              <td>
+                {{range .Actions}}<a class="button" href="{{.URL}}">{{.Name}}</a>{{end}}
+              </td>
+            </tr>
+          {{end}}
+          </tbody>
+        </table>
+      {{else}}
+        <p>No compatible files in this project.</p>
+      {{end}}
+      {{if .AddSample}}
+        <form method="post" action="{{.AddSample}}">
+          <input type="hidden" name="csrf" value="{{$.CSRF}}">
+          <button type="submit">Add sample IFC</button>
+        </form>
+      {{end}}
+    {{else}}
+      <h2>Choose a project</h2>
+      <ul class="downloads">
+        {{range .Projects}}<li class="release-file"><a href="{{.URL}}">{{.Name}}</a></li>{{end}}
+      </ul>
+    {{end}}
+  {{end}}
 {{end}}
 
 {{define "released-by"}}

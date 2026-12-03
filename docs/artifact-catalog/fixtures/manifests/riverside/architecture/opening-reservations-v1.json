@@ -1,0 +1,29 @@
+{
+  "schemaVersion": 2,
+  "mediaType": "application/vnd.oci.image.manifest.v1+json",
+  "artifactType": "application/vnd.subsoil.opening-reservations.v1",
+  "config": {
+    "mediaType": "application/vnd.oci.empty.v1+json",
+    "digest": "sha256:44136fa355b3678a1146ad16f7e8649e94fb4fc21fe77e8310c060f61caaff8a",
+    "size": 2
+  },
+  "layers": [
+    {
+      "mediaType": "application/vnd.subsoil.opening-reservations.v1+json",
+      "digest": "sha256:3e714d0e2ad348c9c4875de92b81380b0f6d56f03118e618fffde8af57843bd5",
+      "size": 1527,
+      "annotations": {
+        "dev.subsoil.role": "result",
+        "org.opencontainers.image.title": "opening-reservations.json"
+      }
+    }
+  ],
+  "annotations": {
+    "org.opencontainers.image.title": "Ground-floor opening reservations"
+  },
+  "subject": {
+    "mediaType": "application/vnd.oci.image.manifest.v1+json",
+    "digest": "sha256:4a2b16830b752e263b0014792e9b3de890391a8f1365d80ac17b1937507a8540",
+    "size": 714
+  }
+}

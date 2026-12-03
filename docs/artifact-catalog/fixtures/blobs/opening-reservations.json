@@ -1,0 +1,64 @@
+{
+  "version": 1,
+  "title": "Ground-floor opening reservations",
+  "source": {
+    "version": 1,
+    "kind": "oci",
+    "registry": "https://registry.example.org",
+    "repository": "riverside/architecture",
+    "manifestDigest": "sha256:4a2b16830b752e263b0014792e9b3de890391a8f1365d80ac17b1937507a8540",
+    "ifcLayerDigest": "sha256:f9e8f2ba9bd627694a0ad73167ff934f82c9aef8e716b387aa443e45bede5048",
+    "layerIndex": 0
+  },
+  "revision": {
+    "seriesId": "b050c351-1891-4666-b0da-0a7301945be1",
+    "number": 1,
+    "publication": {
+      "actor": "Alex Rivera",
+      "at": "2026-12-03T10:30:00Z"
+    }
+  },
+  "coordinateFrame": {
+    "kind": "ifc-model",
+    "contextStepId": 4,
+    "lengthUnit": "m"
+  },
+  "reservations": [
+    {
+      "id": "OP-014",
+      "hostGlobalId": "0000000000000000000020",
+      "description": "Supply duct through Wall A",
+      "geometry": {
+        "shape": "box",
+        "center": [
+          0.5,
+          0,
+          2.25
+        ],
+        "rotation": [
+          0.7071067812,
+          0,
+          0,
+          0.7071067812
+        ],
+        "depth": 0.22,
+        "width": 0.6,
+        "height": 0.4
+      },
+      "number": 1,
+      "status": "approved",
+      "author": {
+        "actor": "Alex Rivera",
+        "at": "2026-12-03T09:00:00Z"
+      },
+      "submittedAt": "2026-12-03T09:15:00Z",
+      "review": {
+        "by": {
+          "actor": "Morgan Lee",
+          "at": "2026-12-03T10:15:00Z"
+        },
+        "note": "Clear of the wall edge."
+      }
+    }
+  ]
+}

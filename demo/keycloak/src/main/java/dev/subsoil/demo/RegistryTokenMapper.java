@@ -34,9 +34,10 @@ public final class RegistryTokenMapper extends AbstractOIDCProtocolMapper implem
         }
         String scopes = client.getScopeString();
         boolean workspaceBrowser = "true".equals(mapping.getConfig().get("workspaceBrowser"));
+        boolean workspaceForAccount = "true".equals(mapping.getConfig().get("workspaceForAccount"));
         String workspaceBinding = mapping.getConfig().getOrDefault("workspaceRepository", "");
         String workspace = WorkspaceAccess.repository(user.getUser());
-        boolean workspaceAllowed = !workspace.isEmpty() && (workspaceBrowser || workspace.equals(workspaceBinding));
+        boolean workspaceAllowed = !workspace.isEmpty() && (workspaceBrowser || workspaceForAccount || workspace.equals(workspaceBinding));
         if (!workspaceBinding.isEmpty() && !workspaceAllowed) {
             throw new ErrorResponseException("invalid_grant", "Sign in with the account that owns this app's workspace",
                     jakarta.ws.rs.core.Response.Status.BAD_REQUEST);

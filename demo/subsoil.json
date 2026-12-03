@@ -8,7 +8,38 @@
     "repository:project/model:pull",
     "repository:reviews/model:pull"
   ],
-  "applications": [],
+  "applications": [
+    {
+      "id": "opening-maniac",
+      "name": "Opening Maniac",
+      "launch_url": "https://apps.subsoil.dev/opening-maniac/open-artifact/",
+      "first_party": {
+        "client_id": "subsoil-opening-maniac",
+        "redirect_uri": "https://apps.subsoil.dev/opening-maniac/registry-callback.html"
+      },
+      "handles": [
+        {"artifact_type": "application/vnd.opening-maniac.project.v1", "intents": ["edit"]}
+      ],
+      "file_handles": [
+        {"media_type": "application/x-step", "intents": ["edit"]}
+      ]
+    },
+    {
+      "id": "fire-expert",
+      "name": "Fire Expert",
+      "launch_url": "https://apps.subsoil.dev/fire-expert/open-artifact/",
+      "first_party": {
+        "client_id": "subsoil-fire-expert",
+        "redirect_uri": "https://apps.subsoil.dev/fire-expert/registry-callback.html"
+      },
+      "handles": [
+        {"artifact_type": "application/vnd.fire-expert.project.v1", "intents": ["edit"]}
+      ],
+      "file_handles": [
+        {"media_type": "application/x-step", "intents": ["edit"]}
+      ]
+    }
+  ],
   "cde": {
     "origin": "http://localhost:5080",
     "issuer_upstream": "http://keycloak:8080/realms/subsoil"

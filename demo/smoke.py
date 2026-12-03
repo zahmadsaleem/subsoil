@@ -4,11 +4,12 @@ REGISTRY=os.getenv('REGISTRY_URL','http://localhost:5001')
 SUBSOIL=os.getenv('SUBSOIL_URL','http://localhost:5080')
 ISSUER=os.getenv('ISSUER_URL','http://localhost:8080/realms/subsoil')
 PUBLIC_ISSUER=os.getenv('ISSUER_PUBLIC',ISSUER)
+APP_ORIGIN='https://apps.subsoil.dev'
 class NoRedirect(urllib.request.HTTPRedirectHandler):
     def redirect_request(self,*args): return None
 
-def response(url,method='GET',data=None,token=None,content_type=None,opener=None):
-    headers={}
+def response(url,method='GET',data=None,token=None,content_type=None,opener=None,headers=None):
+    headers=dict(headers or {})
     if token: headers['Authorization']='Bearer '+token
     if content_type: headers['Content-Type']=content_type
     req=urllib.request.Request(url,data=data,headers=headers,method=method)
@@ -51,13 +52,44 @@ def oauth(username,scope,client='subsoil-browser',callback='http://localhost:508
 
 def claims(token): return json.loads(base64.urlsafe_b64decode(token.split('.')[1]+'==='))
 def sha(data): return 'sha256:'+hashlib.sha256(data).hexdigest()
-def upload(data,token):
-    started=response(REGISTRY+'/v2/project/model/blobs/uploads/','POST',b'',token)
-    assert started.status==202,('start upload',started.status,started.read().decode())
-    parsed=urllib.parse.urlsplit(urllib.parse.urljoin(REGISTRY,started.headers['Location']))
-    url=REGISTRY+parsed.path+('?' + parsed.query if parsed.query else '')+('&' if parsed.query else '?')+urllib.parse.urlencode({'digest':sha(data)})
-    saved=response(url,'PUT',data,token,'application/octet-stream')
-    assert saved.status==201,('upload',saved.status,saved.read().decode())
+def preflight(path, method, requested_headers, origin=APP_ORIGIN):
+    result = response(REGISTRY + path, "OPTIONS", headers={
+        "Origin": origin, "Access-Control-Request-Method": method,
+        "Access-Control-Request-Headers": requested_headers,
+    })
+    if origin != APP_ORIGIN:
+        assert not result.headers.get("Access-Control-Allow-Origin")
+        return
+    assert result.status in (200, 204), (path, method, result.status)
+    assert result.headers.get("Access-Control-Allow-Origin") == origin
+    assert method in result.headers["Access-Control-Allow-Methods"].upper().split(",")
+    allowed = {key.strip().lower() for key in result.headers["Access-Control-Allow-Headers"].split(",")}
+    assert set(requested_headers.split(",")) <= allowed
+
+
+def upload_location(reply):
+    assert reply.status == 202, (reply.status, reply.read().decode())
+    assert reply.headers.get("Access-Control-Allow-Origin") == APP_ORIGIN
+    assert "location" in reply.headers["Access-Control-Expose-Headers"].lower()
+    parsed = urllib.parse.urlsplit(urllib.parse.urljoin(REGISTRY, reply.headers["Location"]))
+    return parsed
+
+
+def upload(data, token):
+    origin = {"Origin": APP_ORIGIN}
+    uploads = "/v2/project/model/blobs/uploads/"
+    preflight(uploads, "POST", "authorization")
+    started = upload_location(response(REGISTRY + uploads, "POST", b"", token, headers=origin))
+    preflight(started.path, "PATCH", "authorization,content-type,content-range")
+    patch_url = REGISTRY + started.path + ("?" + started.query if started.query else "")
+    patched = upload_location(response(patch_url, "PATCH", data, token, "application/octet-stream",
+                                       headers={**origin, "Content-Range": f"0-{len(data)-1}"}))
+    preflight(patched.path, "PUT", "authorization,content-type")
+    query = urllib.parse.parse_qsl(patched.query) + [("digest", sha(data))]
+    saved = response(REGISTRY + patched.path + "?" + urllib.parse.urlencode(query),
+                     "PUT", b"", token, "application/octet-stream", headers=origin)
+    assert saved.status == 201, ("complete upload", saved.status, saved.read().decode())
+    assert saved.headers.get("Access-Control-Allow-Origin") == APP_ORIGIN
 
 def main():
     report=[]
@@ -93,18 +125,39 @@ def main():
     assert files.read() == pulled
     apps = response(SUBSOIL + '/handoff/applications?repository=project/model&reference=issued', token=token)
     assert json.load(apps) == {'protocol': 'oci-handoff/1', 'digest': original, 'applications': []}
-    report.append('Subsoil browsed and downloaded a digest-verified version with no registered apps')
+    apps = response(SUBSOIL + '/handoff/applications?repository=project/model&reference=issued&layer=0', token=token)
+    assert {app["id"] for app in json.load(apps)["applications"]} == {"opening-maniac", "fire-expert"}
+    report.append('Subsoil found both first-party apps for the selected IFC layer')
+    callback = APP_ORIGIN + "/fire-expert/registry-callback.html"
+    scope = "repository:project/model:pull repository:project/model:push"
+    read_app = oauth("reader", scope, "subsoil-fire-expert", callback)
+    write_app = oauth("writer", scope, "subsoil-fire-expert", callback)
+    assert read_app["scope"] == "repository:project/model:pull"
+    assert claims(write_app["access_token"])["access"] == [
+        {"type": "repository", "name": "project/model", "actions": ["pull", "push"]},
+    ]
+    assert response(REGISTRY + "/v2/project/model/blobs/uploads/", "POST", b"", read_app["access_token"],
+                    headers={"Origin": APP_ORIGIN}).status in (401, 403)
+    workspace_request = oauth("writer", "workspace:read workspace:write", "subsoil-fire-expert", callback)
+    assert claims(workspace_request["access_token"])["access"] == []
+    report.append("The first-party OAuth client issued separate repository grants for reader and writer")
     edited=pulled.replace(b'Wall A',b'Edited wall');assert edited!=pulled
     config=b'{}'
-    for data in [config,edited]:upload(data,token)
+    for data in [config,edited]:upload(data,write_app["access_token"])
     updated={'schemaVersion':2,'mediaType':'application/vnd.oci.image.manifest.v1+json','artifactType':'application/vnd.subsoil.file.v1','config':{'mediaType':'application/vnd.oci.empty.v1+json','digest':sha(config),'size':2},'layers':[{'mediaType':'application/x-step','digest':sha(edited),'size':len(edited),'annotations':{'org.opencontainers.image.title':'edited.ifc'}}]}
     raw=json.dumps(updated,separators=(',',':')).encode();tag='smoke-'+secrets.token_hex(4)
-    saved=response(REGISTRY+'/v2/project/model/manifests/'+tag,'PUT',raw,token,updated['mediaType']);assert saved.status==201,(saved.status,saved.read())
+    manifest_path = "/v2/project/model/manifests/" + tag
+    preflight(manifest_path, "PUT", "authorization,content-type")
+    preflight(manifest_path, "PUT", "authorization,content-type", "https://other.example.org")
+    saved=response(REGISTRY+manifest_path,'PUT',raw,write_app["access_token"],updated['mediaType'],
+                   headers={"Origin": APP_ORIGIN});assert saved.status==201,(saved.status,saved.read())
+    assert saved.headers.get("Access-Control-Allow-Origin") == APP_ORIGIN
+    assert "docker-content-digest" in saved.headers["Access-Control-Expose-Headers"].lower()
     assert saved.headers['Docker-Content-Digest']==sha(raw)
     reopened=response(REGISTRY+'/v2/project/model/manifests/'+sha(raw),token=reader['access_token']);assert reopened.read()==raw
     assert response(REGISTRY+'/v2/project/model/blobs/'+sha(edited),token=reader['access_token']).read()==edited
     versions=response(SUBSOIL+'/files/project/model/tags/list',token=token);assert tag in json.load(versions)['tags']
-    report.append('writer published an edited IFC to Zot, reopened by digest, and Subsoil displayed the new version')
+    report.append('The app origin passed upload and manifest preflights, published to Zot, and reopened by digest')
     unknown=response(ISSUER+'/protocol/openid-connect/token','POST',urllib.parse.urlencode({'grant_type':'client_credentials','client_id':'wrong-audience','client_secret':'wrong-audience-demo-secret'}).encode(),content_type='application/x-www-form-urlencoded')
     unknown=json.load(unknown)['access_token'];assert 'zot' not in claims(unknown).get('aud',[])
     assert response(REGISTRY+'/v2/project/model/manifests/issued',token=unknown).status in (401,403)

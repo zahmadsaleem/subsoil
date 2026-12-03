@@ -111,6 +111,13 @@
         that: hostname_check.results | map(attribute='rc') | reject('equalto', 0) | list | length == 0
         fail_msg: Requested hostnames differ from build/hosted/compose.env. Preserve the existing credentials and migrate the endpoint configuration before retrying.
 
+    - name: Add first-party apps to existing hosted settings
+      ansible.builtin.command:
+        argv: [python3, deploy/configure.py, --sync-first-party-apps]
+        chdir: "{{ subsoil_deploy_dir }}"
+      register: subsoil_app_config
+      changed_when: subsoil_app_config.stdout | length > 0
+
     - name: Deploy the images for the checked-out commit
       become: true
       environment:

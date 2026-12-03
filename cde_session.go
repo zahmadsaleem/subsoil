@@ -172,6 +172,15 @@ func cdeDestination(value string) string {
 	case cdeProjectPath, cdeWorkspacePath, cdeAppsPath:
 		return u.RequestURI()
 	default:
+		route, selection := strings.CutSuffix(u.Path, "/open")
+		if selection && (route == cdeProjectPath || route == cdeWorkspacePath) {
+			return u.RequestURI()
+		}
+		app, connect := strings.CutPrefix(u.Path, "/connect/")
+		app, _ = strings.CutSuffix(app, "/published")
+		if connect && firstPartyID.MatchString(app) {
+			return u.RequestURI()
+		}
 		return cdeProjectPath
 	}
 }
@@ -208,7 +217,7 @@ func (c *cde) startSignIn(w http.ResponseWriter, r *http.Request) {
 	challenge := sha256.Sum256([]byte(login.verifier))
 	query := url.Values{
 		"client_id": {c.s.config.ClientID}, "redirect_uri": {c.origin + cdeCallback},
-		"response_type": {"code"}, "scope": {strings.Join(c.s.browserScopes(), " ")},
+		"response_type": {"code"}, "scope": {strings.Join(c.signInScopes(), " ")},
 		"resource": {c.s.config.Registry}, "state": {login.state},
 		"code_challenge_method": {"S256"}, "code_challenge": {base64.RawURLEncoding.EncodeToString(challenge[:])},
 	}

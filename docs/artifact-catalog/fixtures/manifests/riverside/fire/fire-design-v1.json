@@ -1,0 +1,42 @@
+{
+  "schemaVersion": 2,
+  "mediaType": "application/vnd.oci.image.manifest.v1+json",
+  "artifactType": "application/vnd.subsoil.fire-design.v1",
+  "config": {
+    "mediaType": "application/vnd.oci.empty.v1+json",
+    "digest": "sha256:44136fa355b3678a1146ad16f7e8649e94fb4fc21fe77e8310c060f61caaff8a",
+    "size": 2
+  },
+  "layers": [
+    {
+      "mediaType": "application/vnd.subsoil.fire-design.v1+json",
+      "digest": "sha256:c82e54e0f7e361d092341de32f309f9d4e3b8609a4f5bf6b4edc90b319e8aad7",
+      "size": 1277,
+      "annotations": {
+        "dev.subsoil.role": "metadata",
+        "org.opencontainers.image.title": "fire-design.json"
+      }
+    },
+    {
+      "mediaType": "application/x-step",
+      "digest": "sha256:b268cbd02eb1516c1aac6ad1aabec551c002420754f4b1d3da3b18d615cd5bef",
+      "size": 1426,
+      "annotations": {
+        "dev.subsoil.role": "result",
+        "org.opencontainers.image.title": "fire-coordination.ifc"
+      }
+    },
+    {
+      "mediaType": "application/x-step",
+      "digest": "sha256:f9e8f2ba9bd627694a0ad73167ff934f82c9aef8e716b387aa443e45bede5048",
+      "size": 1352,
+      "annotations": {
+        "dev.subsoil.role": "reference",
+        "org.opencontainers.image.title": "architectural.ifc"
+      }
+    }
+  ],
+  "annotations": {
+    "org.opencontainers.image.title": "Ground-floor fire coordination"
+  }
+}

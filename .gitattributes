@@ -1,2 +1,4 @@
 presentations/** linguist-generated=true
 demo/work-package/*.pdf binary
+docs/artifact-catalog/fixtures/**/*.json text eol=lf
+docs/artifact-catalog/fixtures/**/*.ifc text eol=lf

@@ -28,6 +28,12 @@ type application struct {
 	LaunchURL   string           `json:"launch_url"`
 	Handles     []capability     `json:"handles"`
 	FileHandles []fileCapability `json:"file_handles,omitempty"`
+	FirstParty  *appOAuth        `json:"first_party,omitempty"`
+}
+
+type appOAuth struct {
+	ClientID    string `json:"client_id"`
+	RedirectURI string `json:"redirect_uri"`
 }
 
 type configuration struct {
@@ -97,13 +103,25 @@ func newService(config configuration) (*service, error) {
 	}
 
 	ids := make(map[string]bool)
+	clients := map[string]bool{config.ClientID: true}
 	for _, app := range config.Applications {
 		if strings.TrimSpace(app.ID) == "" || ids[app.ID] || strings.TrimSpace(app.Name) == "" {
 			return nil, errors.New("choose unique application IDs and names")
 		}
 		ids[app.ID] = true
-		if _, err := originURL(app.LaunchURL, false); err != nil {
+		launch, err := originURL(app.LaunchURL, false)
+		if err != nil {
 			return nil, fmt.Errorf("application %q: %w", app.ID, err)
+		}
+		if oauth := app.FirstParty; oauth != nil {
+			redirect, err := originURL(oauth.RedirectURI, false)
+			if err != nil || redirect.Scheme != launch.Scheme || redirect.Host != launch.Host ||
+				redirect.Path == "" || strings.Contains(redirect.Path, "*") ||
+				launch.Path == "" || strings.Contains(launch.Path, "*") || !firstPartyID.MatchString(app.ID) ||
+				!firstPartyID.MatchString(oauth.ClientID) || clients[oauth.ClientID] {
+				return nil, fmt.Errorf("application %q: use an exact same-origin callback and a unique public OAuth client", app.ID)
+			}
+			clients[oauth.ClientID] = true
 		}
 		if err := validateHandles(app.Handles, app.FileHandles); err != nil {
 			return nil, fmt.Errorf("application %q: %w", app.ID, err)

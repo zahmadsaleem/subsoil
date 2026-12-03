@@ -1,0 +1,51 @@
+{
+  "version": 1,
+  "title": "Ground-floor fire coordination",
+  "source": {
+    "version": 1,
+    "kind": "oci",
+    "registry": "https://registry.example.org",
+    "repository": "riverside/architecture",
+    "manifestDigest": "sha256:4a2b16830b752e263b0014792e9b3de890391a8f1365d80ac17b1937507a8540",
+    "ifcLayerDigest": "sha256:f9e8f2ba9bd627694a0ad73167ff934f82c9aef8e716b387aa443e45bede5048",
+    "layerIndex": 0
+  },
+  "revision": {
+    "seriesId": "f8df966d-3bc7-4f58-bb7a-a98f4db2ca89",
+    "number": 1,
+    "publication": {
+      "actor": "Taylor Chen",
+      "at": "2026-12-03T12:00:00Z"
+    }
+  },
+  "status": "for-review",
+  "coordinationIfc": {
+    "ifcLayerDigest": "sha256:b268cbd02eb1516c1aac6ad1aabec551c002420754f4b1d3da3b18d615cd5bef",
+    "sourceContextStepId": 4,
+    "resultContextStepId": 4,
+    "resultToSource": {
+      "translationMetres": [
+        0,
+        0,
+        0
+      ],
+      "rotation": [
+        0,
+        0,
+        0,
+        1
+      ]
+    }
+  },
+  "elements": [
+    {
+      "resultGlobalId": "0000000000000000000120",
+      "kind": "fire-separation",
+      "sourceGlobalIds": [
+        "0000000000000000000020"
+      ],
+      "fireResistance": "EI 60",
+      "description": "Fire separation requirement along Wall A."
+    }
+  ]
+}

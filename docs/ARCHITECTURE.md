@@ -88,6 +88,9 @@ approved changes to a source system use the APIs supported by that system.
 [OCI Image manifest](https://github.com/opencontainers/image-spec/blob/v1.1.1/manifest.md)
 · [OCI Distribution](https://github.com/opencontainers/distribution-spec/blob/v1.1.1/spec.md)
 
+The [artifact catalog v1 draft](ARTIFACT_CATALOG.md) defines two shared result
+packages for an exact issued IFC.
+
 ### App registration
 
 The CDE registers the app's display name, launch URL, and the types it can
@@ -137,6 +140,60 @@ exists and matches its declared file type and intent before fetching it by
 digest. The `oci-handoff/1` fragment has the same fields for package and file
 launches. The app can read the rest of the manifest for context and requests
 registry access at repository scope.
+
+### Starting from a first-party app
+
+Opening Maniac and Fire Expert can send a person to
+`/connect/opening-maniac` or `/connect/fire-expert` on their configured Subsoil
+origin. Subsoil resumes that picker after sign-in or account verification.
+The picker lists projects available to the account and the files or existing
+app work it can open. A known project can be preselected with
+`?project=riverside` or `?project=workspace`. In an empty workspace, the
+person can add a sample IFC.
+
+The same apps are available from a compatible file's **Edit with** action.
+Subsoil uses the registered launch URL and the existing digest-pinned
+handoff and layer index. It includes a `destination` object with `registry`
+and `repository` when the account has write access to that repository.
+When a user opens a previously published app package, its repository is
+the candidate destination. The app confirms publication with the user
+and obtains its own write grant.
+
+Apps fetch their public OAuth metadata from
+`GET /connect/{appID}/configuration` on the Subsoil origin configured in
+the app. This endpoint takes no parameters, uses no session cookie,
+and allows the configured app origin over CORS. A Fire Expert response
+can look like this.
+
+```json
+{
+  "registry": "https://registry.example.org",
+  "issuer": "https://auth.example.org/realms/subsoil",
+  "client_id": "subsoil-fire-expert",
+  "redirect_uris": ["https://apps.subsoil.dev/fire-expert/registry-callback.html"],
+  "project_repository": "project/model",
+  "workspace": {
+    "read_scope": "workspace:read",
+    "write_scope": "workspace:write"
+  }
+}
+```
+
+The configured issuer grants the app a registry token through OAuth Code
+with PKCE. Check the exact registered callback and the registry in the
+handoff against the configuration. Request the repository's pull scope to
+open a file and include push when the user chooses to publish. For a private
+workspace, use the corresponding scopes in `workspace` and verify that
+the returned repository grant matches the selected workspace. The project
+scopes for Riverside are `repository:project/model:pull` and
+`repository:project/model:push`, and grants depend on the account's project
+roles. The registry checks the token on each request.
+
+After publication, an app can link back to
+`/connect/{appID}/published?repository=<repository>&digest=<manifest digest>`.
+Subsoil checks that the account can read the exact version and opens it in
+the project or workspace. The browser handoff and return link contain
+version and destination references only.
 
 ### Access and publication
 

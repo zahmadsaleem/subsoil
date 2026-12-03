@@ -5,11 +5,13 @@ import json
 import pathlib
 import re
 import secrets
+import stat
 import tempfile
 
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 OUTPUT = ROOT / "build" / "hosted"
+DEMO = ROOT / "demo"
 
 
 def hostname(value):
@@ -23,12 +25,47 @@ def hostname(value):
     return value
 
 
+def sync_first_party_apps():
+    path = OUTPUT / "subsoil.json"
+    config = json.loads(path.read_text())
+    demo = json.loads((DEMO / "subsoil.json").read_text())
+    apps = config.get("applications") or []
+    existing = {app["id"]: app for app in apps}
+    additions = []
+    for app in demo["applications"]:
+        if not app.get("first_party"):
+            continue
+        current = existing.get(app["id"])
+        if current is None:
+            additions.append(app)
+        elif current != app:
+            raise SystemExit(f"Existing app {app['id']} conflicts with the first-party registration.")
+    if not additions:
+        return
+    config["applications"] = apps + additions
+    with tempfile.TemporaryDirectory(dir=OUTPUT, prefix=".subsoil-") as directory:
+        updated = pathlib.Path(directory) / path.name
+        updated.write_text(json.dumps(config, indent=2) + "\n")
+        updated.chmod(stat.S_IMODE(path.stat().st_mode))
+        updated.replace(path)
+    print("Added first-party app registrations.")
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--files-host", required=True, type=hostname)
-    parser.add_argument("--registry-host", required=True, type=hostname)
-    parser.add_argument("--auth-host", required=True, type=hostname)
+    parser.add_argument("--files-host", type=hostname)
+    parser.add_argument("--registry-host", type=hostname)
+    parser.add_argument("--auth-host", type=hostname)
+    parser.add_argument("--sync-first-party-apps", action="store_true")
     args = parser.parse_args()
+    hosts = (args.files_host, args.registry_host, args.auth_host)
+    if args.sync_first_party_apps:
+        if any(hosts):
+            parser.error("--sync-first-party-apps uses the existing hostnames")
+        sync_first_party_apps()
+        return
+    if not all(hosts):
+        parser.error("set --files-host, --registry-host, and --auth-host")
     if len({args.files_host, args.registry_host, args.auth_host}) != 3:
         parser.error("use distinct hostnames for files, registry and authorization")
     if OUTPUT.exists():
@@ -41,11 +78,10 @@ def main():
         secrets.token_hex(24) for _ in range(5)
     )
 
-    demo = ROOT / "demo"
-    subsoil = json.loads((demo / "subsoil.json").read_text())
+    subsoil = json.loads((DEMO / "subsoil.json").read_text())
     subsoil.update(registry=registry, authorization_server=issuer)
     subsoil["cde"]["origin"] = files
-    realm = json.loads((demo / "keycloak" / "realm.json").read_text())
+    realm = json.loads((DEMO / "keycloak" / "realm.json").read_text())
     realm["sslRequired"] = "all"
     realm["clients"] = [c for c in realm["clients"] if c["clientId"] != "wrong-audience"]
     for client in realm["clients"]:

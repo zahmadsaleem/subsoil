@@ -1,0 +1,91 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://subsoil.dev/schemas/artifact-catalog/v1/opening-reservations-v1.schema.json",
+  "title": "Opening Reservations v1",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["version", "title", "source", "revision", "coordinateFrame", "reservations"],
+  "properties": {
+    "version": { "const": 1 },
+    "title": { "$ref": "common-v1.schema.json#/$defs/text" },
+    "source": { "$ref": "source-ifc-reference-v1.schema.json" },
+    "revision": { "$ref": "common-v1.schema.json#/$defs/outputRevision" },
+    "coordinateFrame": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["kind", "contextStepId", "lengthUnit"],
+      "properties": {
+        "kind": { "const": "ifc-model" },
+        "contextStepId": { "$ref": "common-v1.schema.json#/$defs/stepId" },
+        "lengthUnit": { "enum": ["m", "mm"] }
+      }
+    },
+    "reservations": { "type": "array", "items": { "$ref": "#/$defs/reservation" } }
+  },
+  "$defs": {
+    "geometry": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["shape", "center", "rotation", "depth"],
+      "properties": {
+        "shape": { "enum": ["box", "cylinder"] },
+        "center": { "$ref": "common-v1.schema.json#/$defs/vector3" },
+        "rotation": { "$ref": "common-v1.schema.json#/$defs/quaternion" },
+        "depth": { "$ref": "#/$defs/positiveLength" },
+        "width": { "$ref": "#/$defs/positiveLength" },
+        "height": { "$ref": "#/$defs/positiveLength" },
+        "diameter": { "$ref": "#/$defs/positiveLength" }
+      },
+      "if": { "properties": { "shape": { "const": "box" } } },
+      "then": { "required": ["width", "height"], "not": { "required": ["diameter"] } },
+      "else": {
+        "required": ["diameter"],
+        "not": { "anyOf": [{ "required": ["width"] }, { "required": ["height"] }] }
+      }
+    },
+    "positiveLength": { "type": "number", "exclusiveMinimum": 0 },
+    "review": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["by"],
+      "properties": {
+        "by": { "$ref": "common-v1.schema.json#/$defs/attribution" },
+        "note": { "$ref": "common-v1.schema.json#/$defs/text" },
+        "proposedGeometry": { "$ref": "#/$defs/geometry" }
+      }
+    },
+    "reservation": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "hostGlobalId", "geometry", "number", "status", "author"],
+      "properties": {
+        "id": { "$ref": "common-v1.schema.json#/$defs/text" },
+        "hostGlobalId": { "$ref": "common-v1.schema.json#/$defs/ifcGlobalId" },
+        "serviceGlobalId": { "$ref": "common-v1.schema.json#/$defs/ifcGlobalId" },
+        "description": { "$ref": "common-v1.schema.json#/$defs/text" },
+        "geometry": { "$ref": "#/$defs/geometry" },
+        "number": { "type": "integer", "minimum": 1, "maximum": 9007199254740991 },
+        "status": { "enum": ["draft", "pending-review", "changes-requested", "approved", "rejected"] },
+        "author": { "$ref": "common-v1.schema.json#/$defs/attribution" },
+        "submittedAt": { "$ref": "common-v1.schema.json#/$defs/timestamp" },
+        "review": { "$ref": "#/$defs/review" }
+      },
+      "allOf": [
+        {
+          "if": { "properties": { "status": { "const": "draft" } } },
+          "then": { "not": { "required": ["submittedAt"] } },
+          "else": { "required": ["submittedAt"] }
+        },
+        {
+          "if": { "properties": { "status": { "enum": ["changes-requested", "approved", "rejected"] } } },
+          "then": { "required": ["review"] },
+          "else": { "not": { "required": ["review"] } }
+        },
+        {
+          "if": { "properties": { "status": { "enum": ["approved", "rejected"] } } },
+          "then": { "properties": { "review": { "not": { "required": ["proposedGeometry"] } } } }
+        }
+      ]
+    }
+  }
+}

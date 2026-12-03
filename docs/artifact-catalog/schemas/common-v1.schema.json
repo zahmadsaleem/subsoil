@@ -1,0 +1,89 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://subsoil.dev/schemas/artifact-catalog/v1/common-v1.schema.json",
+  "title": "Subsoil artifact catalog v1 shared definitions",
+  "$defs": {
+    "text": {
+      "type": "string",
+      "pattern": "\\S"
+    },
+    "digest": {
+      "type": "string",
+      "pattern": "^sha256:[a-f0-9]{64}$",
+      "minLength": 71,
+      "maxLength": 71
+    },
+    "registry": {
+      "type": "string",
+      "format": "uri",
+      "pattern": "^https?://(?:[a-z0-9.-]+|\\[[a-f0-9:.]+\\])(?::[1-9][0-9]{0,4})?(?![\\s\\S])"
+    },
+    "repository": {
+      "type": "string",
+      "maxLength": 255,
+      "pattern": "^[a-z0-9]+(?:(?:[._]|__|-+)[a-z0-9]+)*(?:/[a-z0-9]+(?:(?:[._]|__|-+)[a-z0-9]+)*)*(?![\\s\\S])"
+    },
+    "ifcGlobalId": {
+      "type": "string",
+      "pattern": "^[0-3][0-9A-Za-z_$]{21}$",
+      "minLength": 22,
+      "maxLength": 22
+    },
+    "stepId": {
+      "type": "integer",
+      "minimum": 1,
+      "maximum": 9007199254740991
+    },
+    "vector3": {
+      "type": "array",
+      "items": { "type": "number" },
+      "minItems": 3,
+      "maxItems": 3
+    },
+    "quaternion": {
+      "description": "Unit rotation quaternion ordered [x, y, z, w].",
+      "type": "array",
+      "items": { "type": "number", "minimum": -1, "maximum": 1 },
+      "minItems": 4,
+      "maxItems": 4
+    },
+    "timestamp": {
+      "type": "string",
+      "format": "date-time"
+    },
+    "attribution": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["actor", "at"],
+      "properties": {
+        "actor": { "$ref": "#/$defs/text", "description": "Display label for the person or service that acted." },
+        "actorId": { "$ref": "#/$defs/text", "description": "Optional stable identifier qualified by its issuing system." },
+        "at": { "$ref": "#/$defs/timestamp" }
+      }
+    },
+    "manifestReference": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["registry", "repository", "manifestDigest"],
+      "properties": {
+        "registry": { "$ref": "#/$defs/registry" },
+        "repository": { "$ref": "#/$defs/repository" },
+        "manifestDigest": { "$ref": "#/$defs/digest" }
+      }
+    },
+    "outputRevision": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["seriesId", "number", "publication"],
+      "properties": {
+        "seriesId": { "type": "string", "format": "uuid" },
+        "number": { "type": "integer", "minimum": 1, "maximum": 9007199254740991 },
+        "publication": { "$ref": "#/$defs/attribution" },
+        "previous": { "$ref": "#/$defs/manifestReference" }
+      },
+      "if": { "properties": { "number": { "const": 1 } }, "required": ["number"] },
+      "then": { "not": { "required": ["previous"] } },
+      "else": { "required": ["previous"] }
+    }
+  }
+}

@@ -69,6 +69,10 @@ func (c *cde) routes(mux *http.ServeMux) {
 	mux.HandleFunc("GET /sign-in/start", c.web(c.startSignIn))
 	mux.HandleFunc("GET "+cdeCallback, c.web(c.finishSignIn))
 	mux.HandleFunc("POST /sign-out", c.web(c.signOut))
+	mux.HandleFunc("GET /connect/{app}", c.web(c.connectApp))
+	mux.HandleFunc("GET /connect/{app}/configuration", c.appConfiguration)
+	mux.HandleFunc("GET /connect/{app}/published", c.web(c.publishedAppVersion))
+	mux.HandleFunc("POST /connect/{app}/sample-ifc", c.web(c.addAppSampleIFC))
 	mux.HandleFunc("GET "+cdeProjectPath, c.web(c.files))
 	mux.HandleFunc("GET "+cdeProjectPath+"/download", c.web(c.download))
 	mux.HandleFunc("GET "+cdeProjectPath+"/open", c.web(c.openApp))
@@ -119,6 +123,7 @@ type cdePage struct {
 	AppsUnavailable                                 bool
 	Files                                           []cdeFile
 	AppSettings                                     *cdeAppSettings
+	Connect                                         *cdeConnect
 }
 
 type cdeRelease struct {
@@ -297,7 +302,7 @@ func (c *cde) files(w http.ResponseWriter, r *http.Request) {
 				continue
 			}
 		}
-		if page.Workspace && strings.Contains(strings.ToLower(tag), strings.ToLower(page.Query)) {
+		if strings.Contains(strings.ToLower(tag), strings.ToLower(page.Query)) {
 			page.Revisions = append(page.Revisions, cdeRevision{Name: tag, URL: cdeVersionURL(page.Path, tag), Selected: ref == tag})
 		}
 	}

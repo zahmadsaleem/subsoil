@@ -19,12 +19,21 @@ static_resources:
                           allow_origin_string_match:
                             - exact: http://localhost:5080
                             - exact: http://localhost:5173
+                            - exact: https://apps.subsoil.dev
                           allow_methods: GET,HEAD,POST,PUT,PATCH,DELETE,OPTIONS
-                          allow_headers: authorization,content-type,accept,content-range,range
-                          expose_headers: WWW-Authenticate,Location,Link,Docker-Content-Digest,Docker-Upload-UUID,Range,Content-Range
+                          allow_headers: authorization,content-type,accept,content-range,range,if-match,if-none-match
+                          expose_headers: WWW-Authenticate,Location,Link,Docker-Content-Digest,Docker-Upload-UUID,Range,Content-Range,OCI-Subject
+                          forward_not_matching_preflights: false
                       routes:
                         - match: {prefix: /}
                           route: {cluster: zot, timeout: 120s}
+                          response_headers_to_remove:
+                            - access-control-allow-origin
+                            - access-control-allow-methods
+                            - access-control-allow-headers
+                          response_headers_to_add:
+                            - header: {key: vary, value: Origin}
+                              append_action: APPEND_IF_EXISTS_OR_ADD
                 http_filters:
                   - name: envoy.filters.http.cors
                     typed_config:

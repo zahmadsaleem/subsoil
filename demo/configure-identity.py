@@ -71,6 +71,8 @@ def configure():
             })
 
     local_demo = os.getenv("LOCAL_DEMO") == "true"
+    settings_file = Path("/demo/subsoil.json" if local_demo else "/settings/subsoil.json")
+    settings = json.loads(settings_file.read_text())
     smtp = None
     if local_demo:
         smtp = {"host": "mailpit", "port": "1025", "from": "demo@subsoil.test"}
@@ -148,7 +150,6 @@ def configure():
         if callback not in callbacks:
             callbacks = [*callbacks, callback]
     else:
-        settings = json.loads(Path("/settings/subsoil.json").read_text())
         callbacks = [settings["cde"]["origin"] + "/sign-in/callback"]
     if browser["redirectUris"] != callbacks:
         browser["redirectUris"] = callbacks
@@ -176,6 +177,57 @@ def configure():
     mapper["config"]["workspaceBrowser"] = "true"
     admin(mapper_path + "/" + mapper["id"], "PUT", mapper)
     ensure_subject(mapper_path, mappers)
+
+    for app in settings.get("applications", []):
+        oauth = app.get("first_party")
+        if not oauth:
+            continue
+        app_scopes = (
+            "repository:project/model:pull", "repository:project/model:push",
+            "workspace:read", "workspace:write",
+        )
+        app_url = urllib.parse.urlsplit(oauth["redirect_uri"])
+        registration = {
+            "clientId": oauth["client_id"], "name": app["name"], "protocol": "openid-connect",
+            "enabled": True, "publicClient": True, "standardFlowEnabled": True,
+            "directAccessGrantsEnabled": False, "implicitFlowEnabled": False,
+            "serviceAccountsEnabled": False, "fullScopeAllowed": False,
+            "redirectUris": [oauth["redirect_uri"]],
+            "webOrigins": [f"{app_url.scheme}://{app_url.netloc}"],
+            "attributes": {"pkce.code.challenge.method": "S256"},
+            "defaultClientScopes": [], "optionalClientScopes": list(app_scopes),
+        }
+        app_client = client(oauth["client_id"])
+        if not app_client:
+            admin("/clients", "POST", registration)
+            app_client = client(oauth["client_id"])
+        app_path = "/clients/" + app_client["id"]
+        admin(app_path, "PUT", registration)
+        # Keep the app's token free of catalog and registrar grants.
+        for kind, allowed in (("default", ()), ("optional", app_scopes)):
+            mapping_path = app_path + f"/{kind}-client-scopes"
+            assigned = {scope["name"]: scope["id"] for scope in admin(mapping_path)}
+            for name, identifier in assigned.items():
+                if name not in allowed:
+                    admin(mapping_path + "/" + identifier, "DELETE")
+            for name in allowed:
+                if name not in assigned:
+                    admin(mapping_path + "/" + scopes[name]["id"], "PUT")
+        app_mapper_path = app_path + "/protocol-mappers/models"
+        app_mappers = admin(app_mapper_path)
+        registry_mapper = next((item for item in app_mappers
+                                if item["protocolMapper"] == "subsoil-demo-registry-token"), None)
+        app_mapping = {
+            "name": "Registry permissions", "protocol": "openid-connect",
+            "protocolMapper": "subsoil-demo-registry-token",
+            "config": {"registry": settings["registry"], "service": "zot", "workspaceForAccount": "true"},
+        }
+        if registry_mapper:
+            admin(app_mapper_path + "/" + registry_mapper["id"], "PUT", {**app_mapping, "id": registry_mapper["id"]})
+        else:
+            admin(app_mapper_path, "POST", app_mapping)
+        ensure_subject(app_mapper_path, app_mappers)
+        admin(browser_path + "/optional-client-scopes/" + scopes["repository:project/model:push"]["id"], "PUT")
 
     secret = admin(registrar_path + "/client-secret")["value"]
     temporary = Path("/identity/registrar.tmp")

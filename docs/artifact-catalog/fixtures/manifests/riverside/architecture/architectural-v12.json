@@ -1,0 +1,24 @@
+{
+  "schemaVersion": 2,
+  "mediaType": "application/vnd.oci.image.manifest.v1+json",
+  "artifactType": "application/vnd.subsoil.file.v1",
+  "config": {
+    "mediaType": "application/vnd.oci.empty.v1+json",
+    "digest": "sha256:44136fa355b3678a1146ad16f7e8649e94fb4fc21fe77e8310c060f61caaff8a",
+    "size": 2
+  },
+  "layers": [
+    {
+      "mediaType": "application/x-step",
+      "digest": "sha256:f9e8f2ba9bd627694a0ad73167ff934f82c9aef8e716b387aa443e45bede5048",
+      "size": 1352,
+      "annotations": {
+        "dev.subsoil.role": "reference",
+        "org.opencontainers.image.title": "architectural.ifc"
+      }
+    }
+  ],
+  "annotations": {
+    "org.opencontainers.image.title": "Architectural v12"
+  }
+}

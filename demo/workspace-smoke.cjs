@@ -75,9 +75,9 @@ async function signUp(browser, label) {
     await update.locator('#password-confirm').fill(password);
     await update.locator('[type=submit]').click();
   }
+  await page.waitForURL(url => url.origin === files && url.pathname === '/explore', { timeout: 3000 }).catch(() => {});
   if (!page.url().startsWith(files + '/explore')) {
-    const heading = (await page.locator('h1').allTextContents()).join(' ');
-    console.log('Email confirmation returned to ' + new URL(page.url()).pathname + ' (' + heading.trim() + ').');
+    console.log('Email confirmation returned to ' + new URL(page.url()).pathname + '.');
     await page.goto(files + '/explore');
     await page.getByRole('button', { name: 'Sign in', exact: true }).click();
     const login = page.locator('#kc-form-login');
@@ -344,6 +344,25 @@ async function main() {
     const alice = await signUp(browser, 'Alice');
     const bob = await signUp(browser, 'Bob');
     assert.notEqual(alice.repository, bob.repository);
+    const metadata = await fetch(files + '/connect/fire-expert/configuration', {
+      headers: { Origin: 'https://apps.subsoil.dev' },
+    });
+    assert.equal(metadata.headers.get('access-control-allow-origin'), 'https://apps.subsoil.dev');
+    const firstParty = await metadata.json();
+    const [firstPartyCallback] = firstParty.redirect_uris;
+    await alice.context.route(url => url.origin + url.pathname === firstPartyCallback,
+      route => route.fulfill({ body: 'Local OAuth callback test' }));
+    for (const write of [false, true]) {
+      const { read_scope, write_scope } = firstParty.workspace;
+      const grant = await authorize(alice, firstParty, firstPartyCallback,
+        write ? read_scope + ' ' + write_scope : read_scope);
+      const claims = JSON.parse(Buffer.from(grant.access_token.split('.')[1], 'base64url'));
+      assert.deepEqual(claims.access, [{
+        type: 'repository', name: alice.repository, actions: write ? ['pull', 'push'] : ['pull'],
+      }]);
+      assert(![claims.aud].flat().includes('subsoil-registrar'));
+    }
+    console.log('The first-party client received separate pull and push grants for the verified account’s workspace.');
     const account = await fetch(issuer + '/account/');
     assert.equal(account.status, 200);
     const logo = (await account.text()).match(/"resourceUrl": "([^"]+)"/);

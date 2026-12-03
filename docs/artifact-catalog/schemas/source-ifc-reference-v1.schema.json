@@ -1,0 +1,31 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://subsoil.dev/schemas/artifact-catalog/v1/source-ifc-reference-v1.schema.json",
+  "title": "Source IFC Reference v1",
+  "oneOf": [
+    {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["version", "kind", "registry", "repository", "manifestDigest", "ifcLayerDigest"],
+      "properties": {
+        "version": { "const": 1 },
+        "kind": { "const": "oci" },
+        "registry": { "$ref": "common-v1.schema.json#/$defs/registry" },
+        "repository": { "$ref": "common-v1.schema.json#/$defs/repository" },
+        "manifestDigest": { "$ref": "common-v1.schema.json#/$defs/digest" },
+        "ifcLayerDigest": { "$ref": "common-v1.schema.json#/$defs/digest" },
+        "layerIndex": { "type": "integer", "minimum": 0, "maximum": 9007199254740991 }
+      }
+    },
+    {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["version", "kind", "ifcDigest"],
+      "properties": {
+        "version": { "const": 1 },
+        "kind": { "const": "local" },
+        "ifcDigest": { "$ref": "common-v1.schema.json#/$defs/digest" }
+      }
+    }
+  ]
+}

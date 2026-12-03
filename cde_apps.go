@@ -157,7 +157,7 @@ func (c *cde) openApp(w http.ResponseWriter, r *http.Request) {
 	route := strings.TrimSuffix(r.URL.Path, "/open")
 	query := r.URL.Query()
 	ref := query.Get("version")
-	session, token := c.authorizePage(w, r, cdeVersionURL(route, ref))
+	session, token := c.authorizePage(w, r, r.URL.RequestURI())
 	if session == nil {
 		return
 	}
@@ -176,6 +176,7 @@ func (c *cde) openApp(w http.ResponseWriter, r *http.Request) {
 		var target string
 		target, failure = c.s.launchURL(r.Context(), token, launchRequest{
 			ApplicationID: query.Get("app"), Repository: repo, Reference: ref, Intent: query.Get("intent"), Layer: layer,
+			allowDestination: true,
 		})
 		if failure == nil {
 			http.Redirect(w, r, target, http.StatusSeeOther)

@@ -33,5 +33,6 @@ your signup in the [local inbox](http://localhost:8025), and open **My workspace
 
 - [Connect an app](docs/DEVELOPMENT.md) and publish a revision with the starter editor.
 - [Architecture](docs/ARCHITECTURE.md) explains how independent apps and CDEs exchange versions.
+- [Artifact catalog v1 draft](docs/ARTIFACT_CATALOG.md) for opening reservations and fire coordination.
 
 Licensed under the [Apache License 2.0](LICENSE).
