@@ -1,14 +1,14 @@
 # Subsoil artifact catalog v1
 
 This draft defines two producer-independent result packages for work based on an
-issued IFC. A viewer can read an opening reservation or a fire coordination
-result without opening the original authoring app. Each result keeps its own
-revision history and identifies the exact issue and IFC file used for that
-revision.
+issued IFC and an attestation for a decision about an issued version. A viewer
+can read an opening reservation or a fire coordination result without opening
+the original authoring app. Each result keeps its own revision history and
+identifies the exact issue and IFC file used for that revision.
 
 ## Package and file types
 
-Both profiles use an OCI image manifest with `schemaVersion: 2` and manifest
+The profiles use an OCI image manifest with `schemaVersion: 2` and manifest
 `mediaType: application/vnd.oci.image.manifest.v1+json`. The top-level
 `artifactType` selects the package profile. Each layer's `mediaType` describes
 its bytes, and the descriptor annotation `dev.subsoil.role` describes the
@@ -27,6 +27,7 @@ files, independent of title or layer order.
 | | `result` | `application/x-step` | One generated fire coordination IFC |
 | | `reference` | `application/x-step` | Zero or one for an OCI source, one for a local source |
 | | `editable-state` | Producer-specific, for example `application/vnd.fire-expert.project.v1+json` | Zero or one |
+| `application/vnd.subsoil.information-decision.v1` | `attestation` | `application/vnd.in-toto.information-decision+dsse` | One DSSE envelope |
 
 Each layer has one role. Readers may skip layers with unknown roles. Extension
 layers contain only data that readers can skip. A missing required role, a
@@ -191,6 +192,84 @@ to the payload alone can display the declared reference and show that the
 source could not be verified. For local work, show **Local IFC** until a
 revision records an issued source.
 
+## Information decisions
+
+An information decision records a reviewer's decision about one immutable
+issue for a specific purpose. For example, Morgan Lee approved Architectural
+v12 for sharing at Riverside's sharing review gate. The decision adds a
+signed record alongside the issued version. A later issue has a new manifest
+digest and needs its own decision under the project's policy.
+
+Publish the decision in the source repository as an OCI image manifest with
+the candidate artifact type `application/vnd.subsoil.information-decision.v1`.
+The manifest's `subject` is a descriptor for the exact issued manifest
+bytes. Use the empty OCI config descriptor and a single layer with role
+`attestation` and media type `application/vnd.in-toto.information-decision+dsse`. The
+layer contains a DSSE JSON envelope whose `payloadType` is
+`application/vnd.in-toto+json`. Its Base64 payload contains an in-toto
+Statement v1 with `_type: https://in-toto.io/Statement/v1` and the draft
+`predicateType: https://subsoil.dev/predicates/information-decision/v1`.
+The envelope signs the payload type and the exact Statement bytes with DSSE
+pre-authentication encoding. The draft uses Ed25519.
+[in-toto Statement v1](https://github.com/in-toto/attestation/blob/main/spec/v1/statement.md) ·
+[in-toto envelope and media types](https://github.com/in-toto/attestation/blob/main/spec/v1/envelope.md) ·
+[DSSE protocol](https://github.com/dsse-lf/dsse/blob/master/protocol.md)
+
+The Statement has one subject. Its `digest.sha256` is the lowercase hex
+digest of the issued manifest, and its `name` is the configured registry
+origin followed by `/v2/<repository>/manifests/<subject-digest>`. Use the
+`sha256:` prefix in the OCI descriptor and request path. This binds both
+the manifest bytes and their registry and repository context in the signed
+record. The decision applies to the whole issue.
+
+The [v1 predicate schema](artifact-catalog/schemas/information-decision-v1.schema.json)
+requires the project ID, registry origin, repository, gate, purpose,
+`approved` or `rejected` decision, authenticated actor, decision time and
+policy ID and version. The actor's identity comes from the identity provider's
+issuer and subject pair. A role identifies the review authority used for
+this decision. A display name can help readers recognize the actor. The
+timestamp uses RFC 3339. Optional `evidence` and `supersedes` point by
+registry, repository and manifest digest to records supporting the decision
+or an earlier decision on the same issue, gate and purpose. The project
+policy determines whether a supersession is effective.
+
+When a trusted Subsoil service signs, it attests that it authenticated the
+actor, established the recorded role, received the explicit decision for
+the exact issue and purpose, and applied the recorded policy version at
+the stated time. The signature identifies the service key. The reviewer's
+identity and action are claims that the service attests to. Each project's
+policy decides which service keys may make those claims.
+
+### Discovering and evaluating a decision
+
+1. Discover candidate manifests by calling
+   `GET /v2/<repository>/referrers/<subject-digest>` in the issued version's
+   repository, using the OCI referrers tag fallback when the API is
+   unavailable. Select the candidate artifact type, then fetch the decision
+   manifest by digest. Verify the descriptor and its OCI `subject` against
+   the issued manifest, then verify the DSSE layer size and digest.
+   [OCI Distribution Referrers API](https://github.com/opencontainers/distribution-spec/blob/v1.1.1/spec.md#listing-referrers)
+2. Verify the DSSE signature using a trusted public key from project settings.
+   A DSSE `keyid` is a lookup hint. Parse the verified payload bytes and
+   check the Statement type, predicate schema and signed subject against the
+   requested issue, registry and repository.
+3. Apply the project's approval policy. Check the accepted predicate type,
+   versioned policy, gate, purpose, decision, authenticated role, actor
+   issuer and verified signing key. Handle any evidence, supersession and
+   current approval status under the project's policy. Discovery can find a
+   candidate before the reader knows whether any policy accepts it.
+
+The [Riverside settings example](artifact-catalog/fixtures/settings/riverside.approval-policies.example.json)
+shows an `approval_policies` entry mapped to project `riverside` and
+repository `riverside/architecture`. It accepts the Information Decision v1
+predicate for `sharing-review`, with the `information-manager` role from the
+configured issuer and an Ed25519 public key for the test signer. The public
+key uses Base64 encoding of the 32 raw key bytes. This example illustrates
+server or project settings alongside Subsoil's existing `applications`
+settings. The approval artifact keeps the standard two-byte OCI config
+`{}`. The example key has a publicly reproducible private seed and is for
+fixture validation only.
+
 ## Compatibility and rollout
 
 Register the exact package `artifactType` for shared result readers. For a
@@ -226,6 +305,7 @@ established independently of the legacy file checksum or app parent digest.
 | [Architectural v12](artifact-catalog/fixtures/manifests/riverside/architecture/architectural-v12.json) | `riverside/architecture` | [Architectural IFC](artifact-catalog/fixtures/blobs/architectural.ifc) |
 | [Opening reservations](artifact-catalog/fixtures/manifests/riverside/architecture/opening-reservations-v1.json) | `riverside/architecture` | [Approved reservation through Wall A](artifact-catalog/fixtures/blobs/opening-reservations.json) |
 | [Fire design](artifact-catalog/fixtures/manifests/riverside/fire/fire-design-v1.json) | `riverside/fire` | [Coordination metadata](artifact-catalog/fixtures/blobs/fire-design.json) and [fire coordination IFC](artifact-catalog/fixtures/blobs/fire-coordination.ifc) |
+| [Approved for sharing](artifact-catalog/fixtures/manifests/riverside/architecture/architectural-v12-approved-for-sharing.json) | `riverside/architecture` | [DSSE envelope](artifact-catalog/fixtures/blobs/architectural-v12-sharing.dsse.json) and [decoded signed Statement](artifact-catalog/fixtures/attestations/architectural-v12-sharing.statement.json) |
 
 The examples share the fixture origin `https://registry.example.org`.
 Opening reservations uses a subject to point to Architectural v12. Fire
@@ -244,4 +324,14 @@ The validator checks schema and payload conformance, timestamps, geometry
 rotations, manifest and blob descriptor bytes, the subject and copied source,
 and resolution of both results to the same issue and layer. It also checks
 local references, ambiguous layer selection and the case where two issues
-contain identical IFC bytes.
+contain identical IFC bytes. For the approval example it verifies the DSSE
+signature, the OCI subject and signed Statement subject, and the example
+policy bindings. It rejects payload tampering, a different issue and a role
+outside the gate's allowlist.
+
+Regenerate the three approval fixture files from the exact Architectural v12
+manifest bytes and the test-only signing seed.
+
+```sh
+uv run --script tools/validate_artifact_catalog.py --write-approval-fixture
+```

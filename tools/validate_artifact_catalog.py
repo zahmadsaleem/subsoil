@@ -1,9 +1,11 @@
 # /// script
 # requires-python = ">=3.11"
-# dependencies = ["jsonschema[format-nongpl]>=4.22,<5"]
+# dependencies = ["jsonschema[format-nongpl]>=4.22,<5", "cryptography>=43"]
 # ///
 """Validate the checked-in v1 catalog examples against their offline fixture store."""
 
+import argparse
+import base64
 import hashlib
 import json
 import math
@@ -11,6 +13,8 @@ import sys
 from datetime import datetime
 from pathlib import Path
 
+from cryptography.exceptions import InvalidSignature
+from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey, Ed25519PublicKey
 from jsonschema import Draft202012Validator, ValidationError
 from referencing import Registry, Resource
 
@@ -23,7 +27,17 @@ STEP = "application/x-step"
 ISSUED_TYPE = "application/vnd.subsoil.file.v1"
 OPENING_TYPE = "application/vnd.subsoil.opening-reservations.v1"
 FIRE_TYPE = "application/vnd.subsoil.fire-design.v1"
+APPROVAL_TYPE = "application/vnd.subsoil.information-decision.v1"
+DECISION_PREDICATE = "https://subsoil.dev/predicates/information-decision/v1"
+DSSE_TYPE = "application/vnd.in-toto.information-decision+dsse"
+STATEMENT_TYPE = "https://in-toto.io/Statement/v1"
+STATEMENT_MEDIA = "application/vnd.in-toto+json"
 ROLE = "dev.subsoil.role"
+ARCHITECTURE_REPOSITORY = "riverside/architecture"
+APPROVAL_MANIFESTS = FIXTURES / "manifests" / ARCHITECTURE_REPOSITORY
+APPROVAL_STATEMENT = FIXTURES / "attestations/architectural-v12-sharing.statement.json"
+APPROVAL_ENVELOPE = FIXTURES / "blobs/architectural-v12-sharing.dsse.json"
+APPROVAL_SETTINGS = FIXTURES / "settings/riverside.approval-policies.example.json"
 
 
 def require(condition, message):
@@ -193,6 +207,169 @@ def expect_failure(check):
     raise ValueError("Invalid example unexpectedly passed validation")
 
 
+def manifest_url(registry, repository, fingerprint):
+    return f"{registry}/v2/{repository}/manifests/{fingerprint}"
+
+
+def encode_json(value):
+    return (json.dumps(value, indent=2) + "\n").encode("utf-8")
+
+
+def encode_base64(raw):
+    return base64.b64encode(raw).decode("ascii")
+
+
+def decode_base64(value):
+    raw = value.encode("ascii")
+    return base64.b64decode(raw + b"=" * (-len(raw) % 4), altchars=b"-_", validate=True)
+
+
+def pae(payload_type, payload):
+    media = payload_type.encode("utf-8")
+    return b" ".join((b"DSSEv1", str(len(media)).encode(), media, str(len(payload)).encode(), payload))
+
+
+def write_approval_fixture():
+    # This published seed is intentionally reproducible and is only for tests.
+    seed = hashlib.sha256(b"Subsoil catalog test-only information decision signer v1").digest()
+    key = Ed25519PrivateKey.from_private_bytes(seed)
+    issue = (APPROVAL_MANIFESTS / "architectural-v12.json").read_bytes()
+    subject = descriptor(issue, MANIFEST_TYPE)
+    statement = {
+        "_type": STATEMENT_TYPE,
+        "subject": [{
+            "name": manifest_url(ORIGIN, ARCHITECTURE_REPOSITORY, subject["digest"]),
+            "digest": {"sha256": subject["digest"].removeprefix("sha256:")},
+        }],
+        "predicateType": DECISION_PREDICATE,
+        "predicate": {
+            "project": "riverside",
+            "registry": ORIGIN,
+            "repository": ARCHITECTURE_REPOSITORY,
+            "gate": "sharing-review",
+            "purpose": "sharing",
+            "decision": "approved",
+            "actor": {
+                "issuer": "https://auth.example.org/realms/riverside",
+                "subject": "f7925817-5190-43aa-8082-63994ba13092",
+                "role": "information-manager",
+                "displayName": "Morgan Lee",
+            },
+            "decidedAt": "2026-12-03T13:45:00Z",
+            "policy": {"id": "riverside-information-sharing", "version": "1"},
+        },
+    }
+    payload = encode_json(statement)
+    envelope = encode_json({
+        "payloadType": STATEMENT_MEDIA,
+        "payload": encode_base64(payload),
+        "signatures": [{
+            "keyid": "subsoil-catalog-test-ed25519",
+            "sig": encode_base64(key.sign(pae(STATEMENT_MEDIA, payload))),
+        }],
+    })
+    manifest = {
+        "schemaVersion": 2,
+        "mediaType": MANIFEST_TYPE,
+        "artifactType": APPROVAL_TYPE,
+        "config": descriptor(b"{}", EMPTY_TYPE),
+        "subject": subject,
+        "layers": [{
+            **descriptor(envelope, DSSE_TYPE),
+            "annotations": {ROLE: "attestation", "org.opencontainers.image.title": APPROVAL_ENVELOPE.name},
+        }],
+        "annotations": {"org.opencontainers.image.title": "Architectural v12 · Approved for sharing"},
+    }
+    APPROVAL_STATEMENT.write_bytes(payload)
+    APPROVAL_ENVELOPE.write_bytes(envelope)
+    (APPROVAL_MANIFESTS / "architectural-v12-approved-for-sharing.json").write_bytes(encode_json(manifest))
+
+
+def verify_envelope(envelope, trusted_signers):
+    payload_type = envelope["payloadType"]
+    require(payload_type == STATEMENT_MEDIA, "Unexpected DSSE payload type")
+    payload = decode_base64(envelope["payload"])
+    signed = pae(payload_type, payload)
+    signatures = [decode_base64(entry["sig"]) for entry in envelope["signatures"]]
+    verified = set()
+    for signer in trusted_signers:
+        require(signer["algorithm"] == "ed25519", "Unsupported signer algorithm")
+        key = Ed25519PublicKey.from_public_bytes(decode_base64(signer["public_key"]))
+        for signature in signatures:
+            try:
+                key.verify(signature, signed)
+            except InvalidSignature:
+                continue
+            verified.add(signer["id"])
+            break
+    require(verified, "DSSE signature did not verify with a trusted key")
+    return payload, verified
+
+
+def verify_statement_subject(statement, registry, repository, fingerprint):
+    require(statement["_type"] == STATEMENT_TYPE, "Expected in-toto Statement v1")
+    expected = {
+        "name": manifest_url(registry, repository, fingerprint),
+        "digest": {"sha256": fingerprint.removeprefix("sha256:")},
+    }
+    require(statement["subject"] == [expected], "Signed subject differs from the OCI subject")
+
+
+def verify_approval_policy(statement, policy, verified):
+    predicate = statement["predicate"]
+    require(statement["predicateType"] in policy["predicate_types"], "Approval predicate type is not trusted")
+    for field in ("project", "registry", "repository"):
+        require(predicate[field] == policy[field], f"Approval does not match the policy's {field}")
+    require(predicate["policy"] == {"id": policy["id"], "version": policy["version"]},
+            "Approval does not match the policy version")
+    gates = [entry for entry in policy["gates"] if entry["id"] == predicate["gate"]]
+    require(len(gates) == 1, "Approval gate is not configured")
+    gate = gates[0]
+    actor = predicate["actor"]
+    require(predicate["purpose"] == gate["purpose"] and predicate["decision"] in gate["decisions"],
+            "Approval purpose or decision is not allowed for the gate")
+    require(actor["issuer"] in gate["actor_issuers"] and actor["role"] in gate["reviewer_roles"],
+            "Reviewer identity provider or role is not authorized for the gate")
+    require(verified.intersection(gate["signer_ids"]), "Verified signer is not authorized for the gate")
+
+
+def verify_approval(schemas, result_location, manifest, source_identity, manifests, blobs):
+    source_location = source_identity[:3]
+    require(result_location[:2] == source_location[:2], "Approval must be in the source repository")
+    source_bytes, source_manifest = manifests[source_location]
+    require(source_manifest["artifactType"] == ISSUED_TYPE, "Approval fixture must refer to an issued file")
+    check_descriptor(manifest["subject"], source_bytes, MANIFEST_TYPE)
+    require(len(manifest["layers"]) == 1, "Approval must carry one DSSE layer")
+    layer = manifest["layers"][0]
+    require(layer["annotations"][ROLE] == "attestation", "Expected the attestation layer role")
+    raw = blobs[layer["digest"]]
+    check_descriptor(layer, raw, DSSE_TYPE)
+    policies = json.loads(APPROVAL_SETTINGS.read_bytes())["approval_policies"]
+    matching_policies = [
+        entry for entry in policies
+        if (entry["project"], entry["registry"], entry["repository"]) == ("riverside", *source_location[:2])
+    ]
+    require(len(matching_policies) == 1, "Expected one Riverside policy for the source repository")
+    policy = matching_policies[0]
+    envelope = json.loads(raw)
+    payload, signer_ids = verify_envelope(envelope, policy["trusted_signers"])
+    statement = json.loads(payload)
+    require(statement["predicateType"] == DECISION_PREDICATE, "Unexpected Information Decision predicate type")
+    schemas["information-decision-v1"].validate(statement["predicate"])
+    verify_statement_subject(statement, *source_location)
+    verify_approval_policy(statement, policy, signer_ids)
+    require(payload == APPROVAL_STATEMENT.read_bytes(), "Readable Statement differs from the signed bytes")
+    require(statement["predicate"]["decision"] == "approved", "Expected an approved sharing decision")
+
+    tampered = {**envelope, "payload": encode_base64(payload + b" ")}
+    expect_failure(lambda: verify_envelope(tampered, policy["trusted_signers"]))
+    wrong_subject = {**manifest["subject"], "digest": digest(b"another issue")}
+    expect_failure(lambda: check_descriptor(wrong_subject, source_bytes, MANIFEST_TYPE))
+    expect_failure(lambda: verify_statement_subject(statement, *source_location[:2], digest(b"another issue")))
+    altered_gate = {**policy["gates"][0], "reviewer_roles": ["another-role"]}
+    expect_failure(lambda: verify_approval_policy(statement, {**policy, "gates": [altered_gate]}, signer_ids))
+
+
 def verify_source_edge_cases(schemas, manifest, opening_source):
     schema = schemas["source-ifc-reference-v1"]
     local = {"version": 1, "kind": "local", "ifcDigest": opening_source["ifcLayerDigest"]}
@@ -218,15 +395,23 @@ def verify_source_edge_cases(schemas, manifest, opening_source):
 
 
 def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--write-approval-fixture", action="store_true", help="regenerate the test-only approval fixture")
+    if parser.parse_args().write_approval_fixture:
+        write_approval_fixture()
     schemas = validators()
     raw_blobs = [path.read_bytes() for path in sorted((FIXTURES / "blobs").iterdir())]
     blobs = {digest(raw): raw for raw in raw_blobs}
     manifests = load_manifests(blobs)
     outputs, sources = {}, {}
     opening_source = None
+    approvals = []
     for result_location, (_, manifest) in manifests.items():
         artifact_type = manifest["artifactType"]
         if artifact_type == ISSUED_TYPE:
+            continue
+        if artifact_type == APPROVAL_TYPE:
+            approvals.append((result_location, manifest))
             continue
         layers = layers_with_roles(manifest)
         if artifact_type == OPENING_TYPE:
@@ -247,9 +432,13 @@ def main():
             "Both result fixtures must resolve to the same issued IFC layer")
     verify_revisions(outputs)
     verify_source_edge_cases(schemas, manifests[location(opening_source)][1], opening_source)
+    require(len(approvals) == 1, "Expected one approval fixture")
+    approval_location, approval_manifest = approvals[0]
+    verify_approval(schemas, approval_location, approval_manifest, sources[OPENING_TYPE], manifests, blobs)
     print(f"Validated {len(schemas)} JSON Schemas, {len(manifests)} OCI manifests, and {len(blobs)} blobs.")
     print("Both results resolve to the same immutable issue and IFC layer.")
     print("Checked subject and reference descriptors, local-only schema, ambiguous selection, and equal-bytes distinct issues.")
+    print("Verified the approval signature, both subject references, and example policy. Rejected tampering, a different subject, and an unauthorized role.")
 
 
 if __name__ == "__main__":
