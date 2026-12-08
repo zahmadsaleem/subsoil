@@ -21,7 +21,7 @@ func TestWorkspaceDomainRegistrationAndRefresh(t *testing.T) {
 	var manifest atomic.Value
 	manifest.Store(list)
 	publisher := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.Method != http.MethodGet || r.URL.Path != appDiscoveryPath || r.Header.Get("Authorization") != "" {
+		if r.Method != http.MethodGet || r.URL.Path != "/.well-known/appspecific/dev.subsoil.handoff.json" || r.Header.Get("Authorization") != "" {
 			http.Error(w, "unexpected discovery request", http.StatusBadRequest)
 			return
 		}
