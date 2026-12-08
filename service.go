@@ -37,16 +37,17 @@ type appOAuth struct {
 }
 
 type configuration struct {
-	Registry            string            `json:"registry"`
-	RegistryUpstream    string            `json:"registry_upstream"`
-	AuthorizationServer string            `json:"authorization_server"`
-	ClientID            string            `json:"client_id"`
-	Scopes              []string          `json:"scopes"`
-	Applications        []application     `json:"-"`
-	BuiltInApps         *firstPartyDomain `json:"built_in_apps,omitempty"`
-	RegistryOrigins     []string          `json:"registry_browser_origins,omitempty"`
-	ApprovalPolicies    []approvalPolicy  `json:"approval_policies,omitempty"`
-	CDE                 *cdeConfig        `json:"cde,omitempty"`
+	Registry            string              `json:"registry"`
+	RegistryUpstream    string              `json:"registry_upstream"`
+	AuthorizationServer string              `json:"authorization_server"`
+	ClientID            string              `json:"client_id"`
+	Scopes              []string            `json:"scopes"`
+	Applications        []application       `json:"-"`
+	BuiltInApps         *firstPartyDomain   `json:"built_in_apps,omitempty"`
+	RegistryOrigins     []string            `json:"registry_browser_origins,omitempty"`
+	IdentityRoles       map[string][]string `json:"identity_roles,omitempty"`
+	ApprovalPolicies    []approvalPolicy    `json:"approval_policies,omitempty"`
+	CDE                 *cdeConfig          `json:"cde,omitempty"`
 }
 
 type service struct {
@@ -173,27 +174,36 @@ func newService(config configuration) (*service, error) {
 		s.localDiscovery = appManifestClient(nil)
 	}
 
-	if file := os.Getenv("SUBSOIL_REGISTRAR_FILE"); file != "" {
-		s.identity, err = loadIdentity(file, s.client, config)
-		if err != nil {
-			return nil, fmt.Errorf("load workspace registrar: %w", err)
-		}
-	}
 	if config.CDE != nil {
 		s.cde, err = newCDE(s, *config.CDE)
 		if err != nil {
 			return nil, fmt.Errorf("configure CDE: %w", err)
 		}
 	}
-	s.approvals, err = loadApprovals(config, os.Getenv("SUBSOIL_APPROVAL_FILE"))
-	if err != nil {
-		return nil, err
+	if directory := os.Getenv("SUBSOIL_IDENTITY_STATE"); directory != "" {
+		if !exactOrigin(config.AuthorizationServer) {
+			return nil, errors.New("use an exact issuer origin for embedded sign-in")
+		}
+		s.identity, err = openIdentity(directory, config, config.Scopes)
+		if err != nil {
+			return nil, fmt.Errorf("open demo identity: %w", err)
+		}
+		s.approvals, err = loadApprovals(config, s.identity.approvalCredentials)
+		if err != nil {
+			s.identity.db.Close()
+			return nil, err
+		}
+	} else if len(config.ApprovalPolicies) != 0 {
+		return nil, errors.New("configure SUBSOIL_IDENTITY_STATE for approval policies")
 	}
 	return s, nil
 }
 
 func (s *service) routes() http.Handler {
 	mux := http.NewServeMux()
+	if s.identity != nil {
+		s.identity.routes(mux)
+	}
 	if s.cde != nil {
 		s.cde.routes(mux)
 	} else {

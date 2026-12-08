@@ -97,8 +97,8 @@ static_resources:
                     typed_config:
                       "@type": type.googleapis.com/envoy.extensions.filters.http.jwt_authn.v3.JwtAuthentication
                       providers:
-                        keycloak:
-                          issuer: http://localhost:8080/realms/subsoil
+                        subsoil_issuer:
+                          issuer: http://localhost:8080
                           audiences: [zot]
                           forward: true
                           claim_to_headers:
@@ -111,7 +111,7 @@ static_resources:
                           requires:
                             requires_any:
                               requirements:
-                                - provider_name: keycloak
+                                - provider_name: subsoil_issuer
                                 - allow_missing: {}
                   - name: envoy.filters.http.ext_authz
                     typed_config:

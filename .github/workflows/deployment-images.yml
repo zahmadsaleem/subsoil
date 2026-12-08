@@ -11,6 +11,7 @@ on:
       - .dockerignore
       - "*.go"
       - go.mod
+      - go.sum
       - LICENSE
       - assets/brand/**
       - web/**
@@ -22,7 +23,6 @@ on:
       - demo/*.yaml
       - demo/model.ifc
       - demo/work-package/**
-      - demo/keycloak/**
 
 permissions:
   contents: read
@@ -65,8 +65,6 @@ jobs:
               volumes:
                 - $RUNNER_TEMP/subsoil-Caddyfile:/etc/caddy/Caddyfile:ro
                 - $PWD/deploy/Caddyfile:/etc/caddy/hosted.Caddyfile:ro
-            keycloak:
-              image: subsoil-demo-keycloak
             subsoil:
               image: subsoil-demo-subsoil
           EOF
@@ -76,11 +74,11 @@ jobs:
              ! seed=$("${hosted[@]}" ps --all --quiet seed) ||
              [[ -z "$seed" ]] ||
              [[ "$(timeout 180 docker wait "$seed")" != 0 ]]; then
-            "${hosted[@]}" logs --tail 50 identity-init subsoil keycloak registry zot-init zot seed edge
+            "${hosted[@]}" logs --tail 50 subsoil registry zot-init zot seed edge
             exit 1
           fi
           "${hosted[@]}" cp edge:/data/caddy/pki/authorities/local/root.crt "$RUNNER_TEMP/subsoil-test-ca.crt"
-          for check in 'files.subsoil.test/sign-in 200' 'files.subsoil.test/explore 404' 'files.subsoil.test/readyz 200' 'auth.subsoil.test/realms/subsoil/.well-known/openid-configuration 200' 'registry.subsoil.test/v2/ 401'; do
+          for check in 'files.subsoil.test/sign-in 200' 'files.subsoil.test/explore 404' 'files.subsoil.test/readyz 200' 'auth.subsoil.test/.well-known/openid-configuration 200' 'registry.subsoil.test/v2/ 401'; do
             read -r endpoint expected <<<"$check"
             host=${endpoint%%/*}
             actual=$(curl --silent --show-error --cacert "$RUNNER_TEMP/subsoil-test-ca.crt" --resolve "$host:443:127.0.0.1" --output /dev/null --write-out '%{http_code}' "https://$endpoint")
@@ -91,7 +89,7 @@ jobs:
         if: failure()
         run: |
           docker compose ps -a
-          docker compose logs --tail 50 identity-init subsoil keycloak registry zot-init zot seed
+          docker compose logs --tail 50 subsoil registry zot-init zot seed
 
   publish:
     runs-on: ubuntu-latest
@@ -100,8 +98,6 @@ jobs:
         include:
           - image: ghcr.io/zahmadsaleem/subsoil
             dockerfile: Dockerfile
-          - image: ghcr.io/zahmadsaleem/subsoil-keycloak
-            dockerfile: demo/keycloak/Dockerfile
     steps:
       - name: Checkout
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6

@@ -272,7 +272,7 @@ fixture validation only.
 
 The [demo settings](../demo/subsoil.json) configure the CDE's own signing
 service for repository `project/model`. These runtime settings use the
-installation's registry, Keycloak issuer and signing key. The CDE offers
+installation's registry, OAuth issuer and signing key. The CDE offers
 status changes for configured artifact types and reviewer roles. The
 `sharing`, `publishing` and `archiving` gates use the same signed decision
 format. The CDE records one approval per issue, gate and policy version.

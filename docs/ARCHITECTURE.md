@@ -181,7 +181,7 @@ can look like this.
 ```json
 {
   "registry": "https://registry.example.org",
-  "issuer": "https://auth.example.org/realms/subsoil",
+  "issuer": "https://auth.example.org",
   "client_id": "subsoil-fire-expert",
   "redirect_uris": ["https://apps.subsoil.dev/fire-expert/registry-callback.html"],
   "project_repository": "project/model",
@@ -244,9 +244,9 @@ immutable version names needs to enforce that policy at the destination.
 ### Approving an issued version
 
 A project can define approval gates for selected artifact types. The CDE
-checks the reviewer's Keycloak role and read access to the exact issue. It
+checks the reviewer's configured role and read access to the exact issue. It
 then signs the decision with its Ed25519 key and publishes it through a
-dedicated Keycloak service account. The signed record and OCI subject both
+dedicated OAuth client. The signed record and OCI subject both
 identify the issue by its manifest digest. The CDE verifies the record when
 displaying the gate's status. Eligible versions start in WIP. Signed gate
 records move them to Shared, Published or Archived. Each status applies to
@@ -263,9 +263,10 @@ Envoy denies manifest writes if the authorization listener is unavailable.
 
 ## The Subsoil example
 
-Subsoil is the CDE, Zot stores the files, and Keycloak issues tokens.
-Caddy terminates HTTPS and routes requests to the CDE, Keycloak, or the
-registry. Envoy validates tokens and handles browser CORS in front of Zot.
+The Subsoil binary serves the CDE and its Fosite-based OAuth issuer. Zot
+stores the files and enforces repository grants. Caddy terminates HTTPS and
+routes requests to Subsoil or the registry gateway. Envoy validates tokens
+and handles browser CORS in front of Zot.
 The demo provisions a private repository per verified account, binds registered apps
 to that workspace, and accepts browser apps on `http://localhost:5173`.
 Start by [connecting an app](DEVELOPMENT.md) and publishing a new version in

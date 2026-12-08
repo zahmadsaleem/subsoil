@@ -186,9 +186,9 @@
           status: 200
         - url: "https://{{ subsoil_files_host }}/readyz"
           status: 200
-        - url: "https://{{ subsoil_auth_host }}/realms/subsoil/.well-known/openid-configuration"
+        - url: "https://{{ subsoil_auth_host }}/.well-known/openid-configuration"
           status: 200
-        - url: "https://{{ subsoil_auth_host }}/.well-known/oauth-authorization-server/realms/subsoil"
+        - url: "https://{{ subsoil_auth_host }}/.well-known/oauth-authorization-server"
           status: 200
           headers:
             Origin: "https://{{ subsoil_files_host }}"

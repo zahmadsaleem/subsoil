@@ -69,37 +69,21 @@ def main():
 
     files = f"https://{args.files_host}"
     registry = f"https://{args.registry_host}"
-    issuer = f"https://{args.auth_host}/realms/subsoil"
-    admin_password, db_password, seed_secret, reader, writer = (
-        secrets.token_hex(24) for _ in range(5)
+    issuer = f"https://{args.auth_host}"
+    seed_secret, reader, writer = (
+        secrets.token_hex(24) for _ in range(3)
     )
 
     subsoil = json.loads((DEMO / "subsoil.json").read_text())
     subsoil.update(registry=registry, authorization_server=issuer)
     subsoil["cde"]["origin"] = files
     subsoil["registry_browser_origins"] = [files, "https://apps.subsoil.dev"]
-    realm = json.loads((DEMO / "keycloak" / "realm.json").read_text())
-    realm["sslRequired"] = "all"
-    realm["clients"] = [c for c in realm["clients"] if c["clientId"] != "wrong-audience"]
-    for client in realm["clients"]:
-        if client["clientId"] == "subsoil-browser":
-            client["redirectUris"] = [files + "/sign-in/callback"]
-            client["webOrigins"] = [files]
-        if client["clientId"] == "demo-seed":
-            client["secret"] = seed_secret
-        for mapper in client.get("protocolMappers", []):
-            if mapper["protocolMapper"] == "subsoil-demo-registry-token":
-                mapper["config"]["registry"] = registry
-    for user in realm["users"]:
-        if user["username"] in ("reader", "writer"):
-            user["credentials"][0]["value"] = reader if user["username"] == "reader" else writer
-
     env = {
         "FILES_HOST": args.files_host,
         "REGISTRY_HOST": args.registry_host,
         "AUTH_HOST": args.auth_host,
-        "KC_ADMIN_PASSWORD": admin_password,
-        "KC_DB_PASSWORD": db_password,
+        "SUBSOIL_READER_PASSWORD": reader,
+        "SUBSOIL_WRITER_PASSWORD": writer,
         "SEED_SECRET": seed_secret,
     }
     OUTPUT.parent.mkdir(parents=True, exist_ok=True)
@@ -109,21 +93,18 @@ def main():
         generated.mkdir(mode=0o700)
         subsoil_config = generated / "subsoil.json"
         subsoil_config.write_text(json.dumps(subsoil, indent=2) + "\n")
-        imported = generated / "subsoil-realm.json"
-        imported.write_text(json.dumps(realm, indent=2) + "\n")
         # Unprivileged containers read these files through their direct mounts.
         # The enclosing directory keeps the originals private on the host.
         app_manifest = generated / "app-discovery.json"
         app_manifest.write_text('{"version":1,"apps":[]}\n')
         app_manifest.chmod(0o644)
         subsoil_config.chmod(0o644)
-        imported.chmod(0o644)
         env_file = generated / "compose.env"
         env_file.touch(mode=0o600)
         env_file.write_text("".join(f"{key}={value}\n" for key, value in env.items()))
         credentials = generated / "accounts.txt"
         credentials.touch(mode=0o600)
-        credentials.write_text(f"reader: {reader}\nwriter: {writer}\nadmin: {admin_password}\n")
+        credentials.write_text(f"reader: {reader}\nwriter: {writer}\n")
         generated.rename(OUTPUT)
     print("Created build/hosted. Keep accounts.txt and compose.env private.")
 

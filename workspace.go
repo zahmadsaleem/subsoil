@@ -1,15 +1,17 @@
 package main
 
 import (
+	"bytes"
 	"context"
 	"crypto/sha256"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/ory/fosite"
+	bolt "go.etcd.io/bbolt"
 	"log"
 	"mime"
 	"net/http"
-	"net/url"
 	"slices"
 	"strings"
 )
@@ -45,13 +47,6 @@ type registeredApp struct {
 	Registry  string `json:"registry"`
 	Workspace string `json:"repository"`
 	Enabled   bool   `json:"enabled"`
-}
-
-type keycloakApp struct {
-	ID         string            `json:"id,omitempty"`
-	ClientID   string            `json:"clientId"`
-	Attributes map[string]string `json:"attributes"`
-	Enabled    bool              `json:"enabled"`
 }
 
 func workspaceRepository(owner string) string {
@@ -113,16 +108,40 @@ func validateCapability(value string, intents []string) error {
 	return nil
 }
 
-func (i *identity) workspaceApps(ctx context.Context, owner, admin string) ([]keycloakApp, error) {
-	prefix := "subsoil-ws-" + owner + "-"
-	query := url.Values{"clientId": {prefix}, "search": {"true"}, "max": {"100"}}
-	var apps []keycloakApp
-	if err := i.adminRequest(ctx, admin, http.MethodGet, "/clients?"+query.Encode(), nil, &apps); err != nil {
-		return nil, err
+func workspaceClients(tx *bolt.Tx, owner string) ([]issuerClient, error) {
+	prefix := []byte("subsoil-ws-" + owner + "-")
+	cursor := tx.Bucket([]byte(identityApps)).Cursor()
+	var apps []issuerClient
+	for key, raw := cursor.Seek(prefix); bytes.HasPrefix(key, prefix); key, raw = cursor.Next() {
+		var client issuerClient
+		if err := json.Unmarshal(raw, &client); err != nil {
+			return nil, err
+		}
+		if client.Owner == owner && client.App != nil {
+			apps = append(apps, client)
+		}
 	}
-	return slices.DeleteFunc(apps, func(app keycloakApp) bool {
-		return !strings.HasPrefix(app.ClientID, prefix) || app.Attributes["subsoil.workspace"] != owner
-	}), nil
+	return apps, nil
+}
+
+func (i *identity) hasAppOrigin(ctx context.Context, origin string) bool {
+	var found bool
+	err := i.read(ctx, func(tx *bolt.Tx) error {
+		cursor := tx.Bucket([]byte(identityApps)).Cursor()
+		prefix := []byte("subsoil-ws-")
+		for key, raw := cursor.Seek(prefix); bytes.HasPrefix(key, prefix); key, raw = cursor.Next() {
+			var client issuerClient
+			if err := json.Unmarshal(raw, &client); err != nil {
+				return err
+			}
+			if !client.Disabled && client.App != nil && client.App.Origin == origin {
+				found = true
+				break
+			}
+		}
+		return nil
+	})
+	return err == nil && found
 }
 
 func (s *service) registeredApps(w http.ResponseWriter, r *http.Request) {
@@ -200,235 +219,136 @@ func (s *service) registeredApps(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *service) listWorkspaceApps(ctx context.Context, owner string) ([]registeredApp, error) {
-	admin, err := s.identity.adminToken(ctx)
-	if err != nil {
-		return nil, err
-	}
-	clients, err := s.identity.workspaceApps(ctx, owner, admin)
-	if err != nil {
-		return nil, err
-	}
 	apps := []registeredApp{}
-	for _, entry := range clients {
-		if app, ok := s.copyableApp(owner, entry); ok {
-			apps = append(apps, app)
+	err := s.identity.read(ctx, func(tx *bolt.Tx) error {
+		clients, err := workspaceClients(tx, owner)
+		if err != nil {
+			return err
 		}
-	}
-	slices.SortFunc(apps, func(a, b registeredApp) int { return strings.Compare(a.ID, b.ID) })
-	return apps, nil
+		for _, client := range clients {
+			apps = append(apps, s.copyableApp(client))
+		}
+		return nil
+	})
+	return apps, err
 }
 
 func (s *service) removeWorkspaceApp(ctx context.Context, owner, appID string) *apiError {
-	s.identity.create.Lock()
-	defer s.identity.create.Unlock()
-	admin, err := s.identity.adminToken(ctx)
+	err := s.identity.write(ctx, func(tx *bolt.Tx) error {
+		bucket := tx.Bucket([]byte(identityApps))
+		var client issuerClient
+		if err := identityGet(bucket, []byte(appID), &client); err != nil {
+			return err
+		}
+		if client.Owner != owner {
+			return fosite.ErrNotFound
+		}
+		return bucket.Delete([]byte(appID))
+	})
+	if errors.Is(err, fosite.ErrNotFound) {
+		return &apiError{http.StatusNotFound, "APP_NOT_FOUND", "This app is no longer registered"}
+	}
 	if err != nil {
 		return workspaceFailure(err)
 	}
-	clients, err := s.identity.workspaceApps(ctx, owner, admin)
-	if err != nil {
-		return workspaceFailure(err)
-	}
-	for _, entry := range clients {
-		if entry.ClientID == appID {
-			if err := s.identity.adminRequest(ctx, admin, http.MethodDelete, "/clients/"+url.PathEscape(entry.ID), nil, nil); err != nil {
-				return workspaceFailure(err)
-			}
-			return nil
-		}
-	}
-	return &apiError{http.StatusNotFound, "APP_NOT_FOUND", "This app is no longer registered"}
+	return nil
 }
 
-func (s *service) copyableApp(owner string, entry keycloakApp) (registeredApp, bool) {
-	var registration appRegistration
-	if json.Unmarshal([]byte(entry.Attributes["subsoil.app"]), &registration) != nil ||
-		registration.Domain == "" || registration.AppID == "" || len(registration.RedirectURIs) == 0 {
-		return registeredApp{}, false
-	}
-	return registeredApp{registration, entry.ClientID, entry.ClientID, s.config.AuthorizationServer,
-		s.config.Registry, workspaceRepository(owner), entry.Enabled}, true
+func (s *service) copyableApp(client issuerClient) registeredApp {
+	return registeredApp{*client.App, client.ID, client.ID, s.config.AuthorizationServer,
+		s.config.Registry, workspaceRepository(client.Owner), !client.Disabled}
 }
 
-func (i *identity) appScopes(ctx context.Context, admin, repository string) ([]string, error) {
-	scopes := []string{"workspace:read", "workspace:write"}
-	for _, grant := range []struct{ action, label string }{
-		{"pull", "Read files in your demo workspace"},
-		{"push", "Publish versions in your demo workspace"},
-	} {
-		// The workspace owner determines the scope name, never the app submission.
-		name := "repository:" + repository + ":" + grant.action
-		err := i.adminRequest(ctx, admin, http.MethodPost, "/client-scopes", map[string]any{
-			"name": name, "protocol": "openid-connect",
-			"attributes": map[string]string{
-				"include.in.token.scope":    "true",
-				"display.on.consent.screen": "true",
-				"consent.screen.text":       grant.label,
-			},
-		}, nil)
-		if err != nil && !errors.Is(err, errIdentityConflict) {
-			return nil, err
-		}
-		scopes = append(scopes, name)
-	}
-	return scopes, nil
+var errWorkspaceAppLimit = errors.New("workspace app limit reached")
+
+func workspaceClient(id, owner string, app appRegistration) issuerClient {
+	repository := workspaceRepository(owner)
+	client := publicIssuerClient(id, app.Name, app.RedirectURIs, []string{
+		"openid", "workspace:read", "workspace:write",
+		"repository:" + repository + ":pull", "repository:" + repository + ":push",
+	})
+	client.Owner, client.App, client.Revision = owner, &app, randomCDEID()
+	return client
 }
 
 func (s *service) createWorkspaceApp(ctx context.Context, owner string, selection appSelection) (registeredApp, *apiError) {
 	if !firstPartyID.MatchString(selection.AppID) {
 		return registeredApp{}, badRequest("Choose an app from this domain")
 	}
-	i := s.identity
-	i.create.Lock()
-	defer i.create.Unlock()
 	published, failure := s.discoverApps(ctx, selection.Domain)
 	if failure != nil {
 		return registeredApp{}, failure
 	}
-	var registration appRegistration
-	for _, app := range published {
-		if app.AppID == selection.AppID {
-			registration = app
-			break
-		}
-	}
-	if registration.AppID == "" {
+	index := slices.IndexFunc(published, func(app appRegistration) bool { return app.AppID == selection.AppID })
+	if index < 0 {
 		return registeredApp{}, badRequest("This domain no longer lists that app. Find apps again.")
 	}
-
-	admin, err := i.adminToken(ctx)
-	if err != nil {
-		return registeredApp{}, workspaceFailure(err)
-	}
-	apps, err := i.workspaceApps(ctx, owner, admin)
-	if err != nil {
-		return registeredApp{}, workspaceFailure(err)
-	}
+	registration := published[index]
 	appDigest := sha256.Sum256([]byte(registration.Domain + "/" + registration.AppID))
-	clientID := fmt.Sprintf("subsoil-ws-%s-%s-%x", owner, appOriginKey(registration.Origin)[:16], appDigest[:8])
-	registeredCount := 0
-	for _, entry := range apps {
-		if _, ok := s.copyableApp(owner, entry); ok {
-			registeredCount++
-		}
-		if entry.ClientID == clientID {
-			if entry.Enabled {
-				return registeredApp{}, &apiError{http.StatusConflict, "INVALID_REQUEST", "This app is already enabled"}
-			}
-			updated, err := i.updateWorkspaceApp(ctx, admin, entry, &registration)
-			if err != nil {
-				return registeredApp{}, workspaceFailure(err)
-			}
-			result, _ := s.copyableApp(owner, updated)
-			return result, nil
-		}
-	}
-	if registeredCount >= workspaceAppLimit {
-		return registeredApp{}, &apiError{http.StatusConflict, "INVALID_REQUEST", "Remove an app before enabling another"}
-	}
-	attributes, err := workspaceAppAttributes(owner, registration)
-	if err != nil {
-		return registeredApp{}, badRequest(err.Error())
-	}
-	repository := workspaceRepository(owner)
-	scopes, err := i.appScopes(ctx, admin, repository)
-	if err != nil {
-		return registeredApp{}, workspaceFailure(err)
-	}
-	app := keycloakApp{ClientID: clientID, Enabled: true, Attributes: attributes}
-	err = i.adminRequest(ctx, admin, http.MethodPost, "/clients", map[string]any{
-		"clientId": app.ClientID, "name": registration.Name, "protocol": "openid-connect",
-		"enabled": true, "publicClient": true, "standardFlowEnabled": true, "consentRequired": true,
-		"directAccessGrantsEnabled": false, "implicitFlowEnabled": false, "serviceAccountsEnabled": false,
-		"fullScopeAllowed": false, "redirectUris": registration.RedirectURIs, "webOrigins": []string{registration.Origin},
-		"defaultClientScopes": []string{}, "optionalClientScopes": scopes,
-		"attributes": app.Attributes,
-		"protocolMappers": []map[string]any{
-			{
-				"name": "Registry repository permissions", "protocol": "openid-connect", "protocolMapper": "subsoil-demo-registry-token",
-				"config": map[string]string{"registry": i.registry, "service": "zot", "workspaceRepository": repository},
-			},
-			{
-				"name": "Account subject", "protocol": "openid-connect", "protocolMapper": "oidc-sub-mapper",
-				"config": map[string]string{"access.token.claim": "true", "introspection.token.claim": "true"},
-			},
-		},
-	}, nil)
-	if errors.Is(err, errIdentityConflict) {
-		return registeredApp{}, &apiError{http.StatusConflict, "INVALID_REQUEST", "This app is already enabled"}
-	}
-	if err != nil {
-		return registeredApp{}, workspaceFailure(err)
-	}
-	copyable, _ := s.copyableApp(owner, app)
-	return copyable, nil
-}
+	originDigest := sha256.Sum256([]byte(registration.Origin))
+	clientID := fmt.Sprintf("subsoil-ws-%s-%x-%x", owner, originDigest[:8], appDigest[:8])
+	client := workspaceClient(clientID, owner, registration)
 
-func appOriginKey(origin string) string {
-	return fmt.Sprintf("%x", sha256.Sum256([]byte(origin)))
-}
-
-func workspaceAppAttributes(owner string, registration appRegistration) (map[string]string, error) {
-	metadata, err := json.Marshal(registration)
-	if err != nil || len(metadata) > 3500 {
-		return nil, errors.New("The domain's app entry is too large. Ask the publisher to shorten it.")
-	}
-	return map[string]string{
-		"subsoil.workspace": owner, "subsoil.app": string(metadata),
-		"subsoil.origin": appOriginKey(registration.Origin), "pkce.code.challenge.method": "S256",
-	}, nil
-}
-
-func (i *identity) updateWorkspaceApp(ctx context.Context, admin string, app keycloakApp, update *appRegistration) (keycloakApp, error) {
-	app.Enabled = update != nil
-	body := map[string]any{"enabled": app.Enabled}
-	if update != nil {
-		attributes, err := workspaceAppAttributes(app.Attributes["subsoil.workspace"], *update)
+	err := s.identity.write(ctx, func(tx *bolt.Tx) error {
+		apps, err := workspaceClients(tx, owner)
 		if err != nil {
-			return keycloakApp{}, err
+			return err
 		}
-		app.Attributes = attributes
-		body["name"], body["redirectUris"], body["webOrigins"] = update.Name, update.RedirectURIs, []string{update.Origin}
-	} else {
-		delete(app.Attributes, "subsoil.origin")
+		index := slices.IndexFunc(apps, func(app issuerClient) bool { return app.ID == clientID })
+		switch {
+		case index >= 0 && !apps[index].Disabled:
+			return errIdentityConflict
+		case index < 0 && len(apps) >= workspaceAppLimit:
+			return errWorkspaceAppLimit
+		default:
+			return identityPut(tx.Bucket([]byte(identityApps)), []byte(clientID), client)
+		}
+	})
+	switch {
+	case errors.Is(err, errIdentityConflict):
+		return registeredApp{}, &apiError{http.StatusConflict, "INVALID_REQUEST", "This app is already enabled"}
+	case errors.Is(err, errWorkspaceAppLimit):
+		return registeredApp{}, &apiError{http.StatusConflict, "INVALID_REQUEST", "Remove an app before enabling another"}
+	case err != nil:
+		return registeredApp{}, workspaceFailure(err)
+	default:
+		return s.copyableApp(client), nil
 	}
-	body["attributes"] = app.Attributes
-	err := i.adminRequest(ctx, admin, http.MethodPut, "/clients/"+url.PathEscape(app.ID), body, nil)
-	return app, err
 }
 
 func (s *service) refreshWorkspaceApps(ctx context.Context, owner, domain string) *apiError {
-	i := s.identity
-	i.create.Lock()
-	defer i.create.Unlock()
 	published, failure := s.discoverApps(ctx, domain)
 	if failure != nil {
 		return failure
 	}
 	domain = strings.ToLower(strings.TrimSpace(domain))
-	updates := make(map[string]*appRegistration, len(published))
+	updates := make(map[string]appRegistration, len(published))
 	for _, app := range published {
-		if _, err := workspaceAppAttributes(owner, app); err != nil {
-			return badRequest(err.Error())
-		}
-		updates[app.AppID] = &app
+		updates[app.AppID] = app
 	}
-	admin, err := i.adminToken(ctx)
+	err := s.identity.write(ctx, func(tx *bolt.Tx) error {
+		apps, err := workspaceClients(tx, owner)
+		if err != nil {
+			return err
+		}
+		bucket := tx.Bucket([]byte(identityApps))
+		for _, client := range apps {
+			if client.Disabled || client.App.Domain != domain {
+				continue
+			}
+			if updated, ok := updates[client.App.AppID]; ok {
+				client = workspaceClient(client.ID, owner, updated)
+			} else {
+				client.Disabled = true
+			}
+			if err := identityPut(bucket, []byte(client.ID), client); err != nil {
+				return err
+			}
+		}
+		return nil
+	})
 	if err != nil {
 		return workspaceFailure(err)
-	}
-	apps, err := i.workspaceApps(ctx, owner, admin)
-	if err != nil {
-		return workspaceFailure(err)
-	}
-	for _, entry := range apps {
-		app, ok := s.copyableApp(owner, entry)
-		if !ok || !app.Enabled || app.Domain != domain {
-			continue
-		}
-		if _, err := i.updateWorkspaceApp(ctx, admin, entry, updates[app.AppID]); err != nil {
-			return workspaceFailure(err)
-		}
 	}
 	return nil
 }

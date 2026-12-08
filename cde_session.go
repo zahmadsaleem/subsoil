@@ -21,7 +21,6 @@ const (
 	cdeSessionCookie   = "subsoil_cde"
 	cdeLoginCookie     = "subsoil_sign_in"
 	cdeCallback        = "/sign-in/callback"
-	keycloakOIDC       = "/protocol/openid-connect/"
 )
 
 var errCDEReauthenticate = errors.New("sign-in required")
@@ -71,7 +70,7 @@ func (c *cde) tokenExchange(ctx context.Context, values url.Values) (cdeTokens, 
 
 func (c *cde) exchangeToken(ctx context.Context, values url.Values) (cdeTokens, error) {
 	values.Set("resource", c.s.config.Registry)
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, c.issuerUpstream+keycloakOIDC+"token",
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, c.issuerUpstream+identityTokenPath,
 		strings.NewReader(values.Encode()))
 	if err != nil {
 		return cdeTokens{}, err
@@ -226,7 +225,7 @@ func (c *cde) startSignIn(w http.ResponseWriter, r *http.Request) {
 		"code_challenge_method": {"S256"}, "code_challenge": {base64.RawURLEncoding.EncodeToString(challenge[:])},
 	}
 	c.cookie(w, cdeLoginCookie, id, int(cdeLoginLifetime/time.Second))
-	http.Redirect(w, r, c.s.config.AuthorizationServer+keycloakOIDC+"auth?"+query.Encode(), http.StatusSeeOther)
+	http.Redirect(w, r, c.s.config.AuthorizationServer+identityAuthorizePath+"?"+query.Encode(), http.StatusSeeOther)
 }
 
 func (c *cde) finishSignIn(w http.ResponseWriter, r *http.Request) {

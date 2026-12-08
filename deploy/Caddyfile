@@ -9,9 +9,9 @@
 }
 
 {$AUTH_HOST} {
-	@demoRealm path /realms/subsoil /realms/subsoil/* /.well-known/oauth-authorization-server/realms/subsoil /resources/*
-	handle @demoRealm {
-		reverse_proxy keycloak:8080
+	@issuer path /oauth2/* /.well-known/openid-configuration /.well-known/oauth-authorization-server /brand/logo.svg
+	handle @issuer {
+		reverse_proxy subsoil:5000
 	}
 	handle {
 		respond 404

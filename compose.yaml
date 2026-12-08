@@ -3,41 +3,19 @@ services:
   mailpit:
     image: axllent/mailpit:v1.33.1
     ports: ["127.0.0.1:8025:8025"]
-  keycloak:
-    build:
-      context: .
-      dockerfile: demo/keycloak/Dockerfile
-    command: ["start-dev", "--features=docker", "--import-realm", "--hostname=http://localhost:8080", "--hostname-backchannel-dynamic=true"]
-    environment:
-      KC_BOOTSTRAP_ADMIN_USERNAME: admin
-      KC_BOOTSTRAP_ADMIN_PASSWORD: admin-demo-password
-    ports: ["127.0.0.1:8080:8080"]
-    volumes:
-      - ./demo/keycloak/realm.json:/opt/keycloak/data/import/subsoil-realm.json:ro
-      - keycloak-data:/opt/keycloak/data
   app-demo:
     image: python:3.14-slim
     command: ["python", "-m", "http.server", "5173", "--directory", "/editor"]
     ports: ["127.0.0.1:5173:5173"]
     volumes:
       - ./examples/editor:/editor:ro
-  identity-init:
-    image: python:3.14-slim
-    command: ["python", "/demo/configure-identity.py"]
-    environment:
-      KC_ADMIN_PASSWORD: admin-demo-password
-      LOCAL_DEMO: "true"
-    volumes:
-      - ./demo:/demo:ro
-      - identity:/identity
-    depends_on: [keycloak, mailpit]
   zot-init:
     image: python:3.14-slim
     command: ["python", "/demo/prepare-zot.py"]
     volumes:
       - ./demo:/demo:ro
       - zot-config:/config
-    depends_on: [keycloak]
+    depends_on: [subsoil]
   zot:
     image: ghcr.io/project-zot/zot:v2.1.23
     command: ["serve", "/config/zot.json"]
@@ -55,22 +33,22 @@ services:
     volumes:
       - ./demo/envoy.yaml:/etc/envoy/envoy.yaml:ro
       - zot-config:/config:ro
-    depends_on: [zot, keycloak, subsoil]
+    depends_on: [zot, subsoil]
   subsoil:
     build: .
     command: ["serve", "--config", "/demo/subsoil.json", "--listen", "0.0.0.0:5000", "--registry-authz-listen", "0.0.0.0:5002"]
-    ports: ["127.0.0.1:5080:5000"]
+    ports: ["127.0.0.1:5080:5000", "127.0.0.1:8080:5000"]
     environment:
-      SUBSOIL_REGISTRAR_FILE: /identity/registrar.json
+      SUBSOIL_IDENTITY_STATE: /var/lib/subsoil
+      SUBSOIL_SMTP_HOST: mailpit
+      SUBSOIL_SMTP_PORT: '1025'
+      SUBSOIL_SMTP_FROM: demo@subsoil.test
       SUBSOIL_BUILTIN_APPS_FILE: /demo/apps/.well-known/appspecific/dev.subsoil.handoff.json
       SUBSOIL_DEVELOPMENT_APP_DISCOVERY: http://app-demo:5173
-      SUBSOIL_APPROVAL_FILE: /identity/approval.json
     volumes:
       - ./demo/subsoil.json:/demo/subsoil.json:ro
       - ./demo/apps:/demo/apps:ro
-      - identity:/identity:ro
-    depends_on:
-      identity-init: {condition: service_completed_successfully}
+      - identity-state:/var/lib/subsoil
   seed:
     image: python:3.14-slim
     command: ["python", "/demo/seed.py"]
@@ -83,15 +61,14 @@ services:
     environment:
       REGISTRY_URL: http://registry:8080
       SUBSOIL_URL: http://subsoil:5000
-      ISSUER_URL: http://keycloak:8080/realms/subsoil
-      ISSUER_PUBLIC: http://localhost:8080/realms/subsoil
+      ISSUER_URL: http://subsoil:5000
+      ISSUER_PUBLIC: http://localhost:8080
     volumes: ["./demo:/demo:ro"]
     depends_on:
       seed: {condition: service_completed_successfully}
       subsoil: {condition: service_started}
 volumes:
-  identity:
-  keycloak-data:
+  identity-state:
   zot-config:
   zot-data:
 networks:
