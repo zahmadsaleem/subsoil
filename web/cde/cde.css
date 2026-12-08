@@ -151,8 +151,8 @@ td time, .history time { display: block; }
 .app-notice { color: var(--muted); margin-top: .55rem; font-size: .85rem; }
 
 .app-settings { display: grid; grid-template-columns: minmax(0, 1.25fr) minmax(0, 1fr); gap: 1rem; align-items: start; }
+.app-settings-notice { margin-bottom: 1rem; }
 .registration, .app-registrations { background: var(--panel); border: 1px solid var(--line); border-radius: .55rem; padding: 1rem; }
-.registration .alert { margin-top: .65rem; }
 .registration form, .registration fieldset { display: grid; gap: .65rem; }
 .registration form { margin-top: .75rem; }
 .registration label { display: grid; gap: .2rem; font-size: .9rem; }

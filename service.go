@@ -13,6 +13,7 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+	"sync/atomic"
 	"time"
 	"unicode"
 )
@@ -25,6 +26,8 @@ var static embed.FS
 type application struct {
 	ID          string           `json:"id"`
 	Name        string           `json:"name"`
+	Description string           `json:"description,omitempty"`
+	Icon        string           `json:"icon,omitempty"`
 	LaunchURL   string           `json:"launch_url"`
 	Handles     []capability     `json:"handles"`
 	FileHandles []fileCapability `json:"file_handles,omitempty"`
@@ -61,6 +64,7 @@ type service struct {
 	appDiscovery         *http.Client
 	localDiscovery       *http.Client
 	developmentDiscovery string
+	ifcLiteApp           atomic.Pointer[appRegistration]
 }
 
 var hostname = regexp.MustCompile(`(?i)^[a-z0-9][a-z0-9.-]*$`)
@@ -222,6 +226,7 @@ func (s *service) routes() http.Handler {
 	mux.HandleFunc("POST /workspaces/{workspace}/apps/discover", s.registeredApps)
 	mux.HandleFunc("POST /workspaces/{workspace}/apps/refresh", s.registeredApps)
 	mux.HandleFunc("DELETE /workspaces/{workspace}/apps/{app}", s.registeredApps)
+	mux.HandleFunc("GET /apps/catalog.css", s.asset("web/app_catalog.css", "text/css; charset=utf-8"))
 	mux.HandleFunc("GET /files/_catalog", s.catalog)
 	mux.HandleFunc("GET /files/{path...}", s.file)
 	mux.HandleFunc("GET /handoff/applications", s.applications)
@@ -242,15 +247,27 @@ func (s *service) asset(path, contentType string) http.HandlerFunc {
 	if err != nil {
 		panic(err)
 	}
+	images := "'self'"
+	if path == "web/explorer.html" {
+		images = s.catalogImageSources()
+	}
 	return func(w http.ResponseWriter, _ *http.Request) {
 		w.Header().Set("Content-Type", contentType)
 		w.Header().Set("Cache-Control", "no-store")
 		w.Header().Set("X-Content-Type-Options", "nosniff")
 		w.Header().Set("X-Frame-Options", "DENY")
 		w.Header().Set("Referrer-Policy", "no-referrer")
-		w.Header().Set("Content-Security-Policy", "default-src 'none'; img-src 'self'; script-src 'self'; style-src 'self'; connect-src 'self' "+s.issuerOrigin+"; frame-ancestors 'none'; base-uri 'none'; form-action 'self'")
+		w.Header().Set("Content-Security-Policy", "default-src 'none'; img-src "+images+"; script-src 'self'; style-src 'self'; connect-src 'self' "+s.issuerOrigin+"; frame-ancestors 'none'; base-uri 'none'; form-action 'self'")
 		w.Write(body)
 	}
+}
+
+func (s *service) catalogImageSources() string {
+	sources := "'self' https://" + ifcLiteDomain
+	if s.config.BuiltInApps != nil {
+		sources += " https://" + s.config.BuiltInApps.Domain
+	}
+	return sources
 }
 
 func (s *service) browserConfig(w http.ResponseWriter, _ *http.Request) {

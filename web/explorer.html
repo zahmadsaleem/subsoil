@@ -7,6 +7,7 @@
   <title>Your files · Subsoil</title>
   <link rel="icon" type="image/svg+xml" href="/brand/symbol.svg">
   <link rel="stylesheet" href="/explore/style.css">
+  <link rel="stylesheet" href="/apps/catalog.css">
   <link rel="stylesheet" href="/handoff/controls.css">
   <script src="/handoff/controls.js" defer></script>
   <script src="/explore/workspace.js" defer></script>
@@ -26,13 +27,17 @@
     <noscript><p>Turn on JavaScript in your browser to see your files.</p></noscript>
     <details id="workspace-apps" hidden>
       <summary>Workspace apps</summary>
+      <p id="app-status" role="status"></p>
+      <section id="available-workspace-apps" class="app-catalog" aria-labelledby="available-apps-heading" hidden>
+        <h2 id="available-apps-heading">Available apps</h2>
+        <ul id="workspace-app-listings" class="app-catalog-grid"></ul>
+      </section>
       <ul id="registered-apps"></ul>
       <form id="register-app">
         <label>App domain <input name="domain" required maxlength="253" placeholder="apps.example.org"></label>
         <button type="submit">Find apps</button>
       </form>
       <ul id="discovered-apps"></ul>
-      <p id="app-status" role="status"></p>
       <details id="app-config" hidden><summary>App configuration</summary><pre id="app-config-json"></pre></details>
     </details>
     <div id="browser" class="browser" hidden>

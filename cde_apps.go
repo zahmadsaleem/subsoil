@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/url"
+	"slices"
 	"strconv"
 	"strings"
 )
@@ -12,15 +13,22 @@ const cdeAppsPath = cdeWorkspacePath + "/apps"
 
 type cdeAppSettings struct {
 	Registrations []cdeAppRow
+	Catalog       []cdeAppCard
 	Choices       []appRegistration
 	Domain        string
 	Notice        string
 	Discovered    bool
 }
 
+type cdeAppCard struct {
+	workspaceAppListing
+	Enabled bool
+}
+
 type cdeAppRow struct {
 	ID, Name, Domain, Config string
 	Added, Enabled           bool
+	Unavailable              bool
 }
 
 func (c *cde) apps(w http.ResponseWriter, r *http.Request) {
@@ -84,6 +92,12 @@ func (c *cde) apps(w http.ResponseWriter, r *http.Request) {
 		failure := workspaceFailure(err)
 		status, page.Problem = failure.status, failure.Message
 	}
+	for _, listing := range c.s.workspaceAppCatalog() {
+		enabled := slices.ContainsFunc(apps, func(app registeredApp) bool {
+			return app.Enabled && app.Domain == listing.Domain && app.AppID == listing.AppID
+		})
+		settings.Catalog = append(settings.Catalog, cdeAppCard{listing, enabled})
+	}
 	for _, app := range apps {
 		config, _ := json.MarshalIndent(struct {
 			registeredApp
@@ -92,6 +106,9 @@ func (c *cde) apps(w http.ResponseWriter, r *http.Request) {
 		settings.Registrations = append(settings.Registrations, cdeAppRow{
 			ID: app.ID, Name: app.Name, Domain: app.Domain, Config: string(config),
 			Added: r.URL.Query().Get("added") == app.ID, Enabled: app.Enabled,
+			Unavailable: !app.Enabled || slices.ContainsFunc(settings.Catalog, func(card cdeAppCard) bool {
+				return !card.Available && card.Domain == app.Domain && card.AppID == app.AppID
+			}),
 		})
 	}
 	c.render(w, r, status, "page", page)

@@ -1,0 +1,113 @@
+.app-catalog {
+  margin: 0 0 1.5rem;
+}
+
+.app-catalog h2 {
+  margin: 0 0 .85rem;
+  font-size: 1.2rem;
+  font-weight: 650;
+}
+
+.app-catalog-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 15.5rem), 1fr));
+  gap: 1rem;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.app-card {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: .9rem;
+  min-width: 0;
+  padding: 1.1rem;
+  border: 1px solid #dce3dd;
+  border-radius: 1rem;
+  background: #fff;
+  box-shadow: 0 2px 5px #1a2d2408;
+}
+
+.app-card-heading {
+  display: flex;
+  align-items: center;
+  gap: .75rem;
+}
+
+.app-card-heading h3 {
+  margin: 0;
+  color: #1a2d24;
+  font-size: 1.02rem;
+  font-weight: 700;
+  line-height: 1.25;
+  overflow-wrap: anywhere;
+}
+
+.app-card-heading p,
+.app-card-description {
+  margin: 0;
+  color: #4f6256;
+  font-size: .88rem;
+  line-height: 1.45;
+}
+
+.app-card-heading p {
+  margin-top: .2rem;
+}
+
+.app-card-icon {
+  display: block;
+  flex: none;
+  width: 56px;
+  height: 56px;
+  border: 1px solid #1a2d241c;
+  border-radius: .88rem;
+  background: #fafbf8;
+  object-fit: contain;
+}
+
+.app-card-form,
+.app-card > .app-card-action {
+  margin: auto 0 0;
+}
+
+.app-card .app-card-action {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 2.2rem;
+  min-width: 4.75rem;
+  padding: .3rem .9rem;
+  border: 1px solid transparent;
+  border-radius: 100vmax;
+  background: #eaf2ed;
+  color: #234f3c;
+  font: inherit;
+  font-size: .88rem;
+  font-weight: 650;
+  line-height: 1.2;
+  text-decoration: none;
+}
+
+.app-card .app-card-action:hover {
+  background: #d9e8dd;
+}
+
+.app-card .app-card-add {
+  background: #234f3c;
+  color: #fff;
+}
+
+.app-card .app-card-add:hover {
+  background: #173d2c;
+}
+
+.app-card .app-card-unavailable,
+.app-card .app-card-unavailable:hover {
+  background: #f0f1ed;
+  color: #4f6256;
+  cursor: default;
+  opacity: 1;
+}

@@ -5,6 +5,8 @@ window.SubsoilWorkspace = (() => {
   const panel = element('workspace-apps');
   const form = element('register-app');
   const message = element('app-status');
+  const availableApps = element('available-workspace-apps');
+  const appListings = element('workspace-app-listings');
   let disconnect;
 
   async function connect(credential) {
@@ -17,6 +19,8 @@ window.SubsoilWorkspace = (() => {
       element('app-config-json').textContent = '';
       element('registered-apps').replaceChildren();
       element('discovered-apps').replaceChildren();
+      availableApps.hidden = true;
+      appListings.replaceChildren();
     };
     async function call(method, path, data) {
       const response = await fetch(path, {
@@ -51,11 +55,72 @@ window.SubsoilWorkspace = (() => {
       button.onclick = () => act(action);
       return button;
     }
+    async function enableApp(domain, appID) {
+      const app = await call('POST', endpoint, { domain, app_id: appID });
+      await list();
+      showConfig(app);
+      message.textContent = 'App enabled. Copy its configuration into your app.';
+      window.dispatchEvent(new Event('subsoil-apps-changed'));
+    }
+    function catalogCard(listing, enabled) {
+      const item = document.createElement('li');
+      item.className = 'app-card';
+      const heading = document.createElement('div');
+      heading.className = 'app-card-heading';
+      if (listing.available && listing.icon) {
+        const image = document.createElement('img');
+        image.className = 'app-card-icon';
+        image.src = listing.icon;
+        image.alt = '';
+        image.width = image.height = 56;
+        heading.append(image);
+      }
+      const title = document.createElement('div');
+      const name = document.createElement('h3');
+      name.textContent = listing.name;
+      const publisher = document.createElement('p');
+      publisher.textContent = listing.publisher;
+      title.append(name, publisher);
+      heading.append(title);
+      item.append(heading);
+      if (listing.available && listing.description) {
+        const description = document.createElement('p');
+        description.className = 'app-card-description';
+        description.textContent = listing.description;
+        item.append(description);
+      }
+      let action;
+      if (!listing.available) {
+        action = document.createElement('button');
+        action.disabled = true;
+        action.textContent = 'Unavailable';
+        action.className = 'app-card-action app-card-unavailable';
+      } else if (listing.open_url || enabled) {
+        action = document.createElement('a');
+        action.href = listing.open_url || '#registered-apps';
+        action.textContent = listing.open_url ? 'Open' : 'Manage';
+        action.className = 'app-card-action';
+      } else {
+        action = button('Add', () => enableApp(listing.domain, listing.app_id));
+        action.className = 'app-card-action app-card-add';
+      }
+      action.setAttribute('aria-label', listing.available ? action.textContent + ' ' + listing.name : listing.name + ' unavailable');
+      item.append(action);
+      return item;
+    }
     async function list() {
       const registrations = await call('GET', endpoint);
+      const listings = workspace.available_apps ?? [];
+      availableApps.hidden = listings.length === 0;
+      appListings.replaceChildren(...listings.map(listing => {
+        const enabled = registrations.some(app => app.enabled && app.domain === listing.domain && app.app_id === listing.app_id);
+        return catalogCard(listing, enabled);
+      }));
       element('registered-apps').replaceChildren(...registrations.map(app => {
         const item = document.createElement('li'), name = document.createElement('strong');
-        name.textContent = app.name + ' · ' + app.domain + (app.enabled ? '' : ' · Disabled');
+        const unavailable = !app.enabled || listings.some(listing =>
+          !listing.available && listing.domain === app.domain && listing.app_id === app.app_id);
+        name.textContent = app.name + ' · ' + app.domain + (unavailable ? ' · Unavailable' : '');
         item.append(name);
         if (app.enabled) {
           item.append(button('Copy app config', async () => {
@@ -89,13 +154,14 @@ window.SubsoilWorkspace = (() => {
         if (!apps.length) message.textContent = 'This domain has published an empty app list.';
         choices.replaceChildren(...apps.map(choice => {
           const item = document.createElement('li');
+          if (choice.description) {
+            const description = document.createElement('p');
+            description.textContent = choice.description;
+            item.append(description);
+          }
           item.append(button('Enable ' + choice.name, async () => {
-            const app = await call('POST', endpoint, { domain, app_id: choice.id });
-            await list();
+            await enableApp(domain, choice.id);
             item.remove();
-            showConfig(app);
-            message.textContent = 'App enabled. Copy its configuration into your app.';
-            window.dispatchEvent(new Event('subsoil-apps-changed'));
           }));
           return item;
         }));

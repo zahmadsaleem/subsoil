@@ -362,10 +362,28 @@ async function checkProjectFiles(browser, account) {
   }
 }
 
+async function checkAppCatalog(page) {
+  const catalog = page.getByRole('region', { name: 'Available apps' });
+  const ifcLite = catalog.getByRole('listitem').filter({ has: page.getByRole('heading', { name: 'IFC-Lite', exact: true }) });
+  await ifcLite.waitFor();
+  const unavailable = ifcLite.getByRole('button', { name: 'IFC-Lite unavailable' });
+  if (await unavailable.isVisible()) {
+    assert.equal(await unavailable.isDisabled(), true);
+    assert.equal(await ifcLite.locator('img, .app-card-description').count(), 0);
+  } else {
+    await ifcLite.getByRole('button', { name: 'Add IFC-Lite', exact: true }).waitFor();
+  }
+  assert.equal(await catalog.getByRole('link', { name: 'Open Opening Maniac' }).getAttribute('href'), '/connect/opening-maniac');
+  assert.equal(await catalog.getByRole('link', { name: 'Open Fire Expert' }).getAttribute('href'), '/connect/fire-expert');
+  await catalog.getByText('Plan and coordinate openings for building services.', { exact: true }).waitFor();
+  await catalog.getByText('Design and review fire protection in IFC models.', { exact: true }).waitFor();
+}
+
 async function checkPackageApps(page, account) {
   await page.getByRole('button', { name: 'Add sample work package' }).click();
   await page.getByRole('link', { name: 'Level 02 coordination', exact: true }).waitFor();
   await page.getByRole('link', { name: 'Workspace apps' }).click();
+  await checkAppCatalog(page);
   await page.getByLabel('App domain').fill(appDomain);
   await page.getByRole('button', { name: 'Find apps' }).click();
   await page.getByRole('button', { name: 'Enable Package viewer' }).click();
@@ -484,6 +502,7 @@ async function main() {
     const brand = await fetch(issuer + '/brand/logo.svg');
     assert.equal(brand.headers.get('content-type'), 'image/svg+xml');
     await alice.page.getByText('Workspace apps', { exact: true }).click();
+    await checkAppCatalog(alice.page);
     const registration = alice.page.locator('#register-app');
     const publishCallback = editor + 'index.html';
     assert.equal((await preflightForEditor()).status, 403, 'an app origin needs an enabled registration');

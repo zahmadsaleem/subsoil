@@ -17,6 +17,8 @@ import (
 )
 
 const workspaceAppLimit = 8
+const ifcLiteDomain = "www.ifclite.com"
+const ifcLiteID = "ifc-lite"
 
 type capability struct {
 	ArtifactType string   `json:"artifact_type"`
@@ -33,6 +35,8 @@ type appRegistration struct {
 	AppID        string           `json:"app_id"`
 	Origin       string           `json:"origin"`
 	Name         string           `json:"name"`
+	Description  string           `json:"-"`
+	Icon         string           `json:"-"`
 	RedirectURIs []string         `json:"redirect_uris"`
 	LaunchURL    string           `json:"launch_url,omitempty"`
 	Handles      []capability     `json:"handles"`
@@ -59,12 +63,72 @@ type appSelection struct {
 }
 
 type appChoice struct {
-	ID   string `json:"id"`
-	Name string `json:"name"`
+	ID          string `json:"id"`
+	Name        string `json:"name"`
+	Description string `json:"description,omitempty"`
+}
+
+type workspaceAppListing struct {
+	appSelection
+	Name        string `json:"name"`
+	Publisher   string `json:"publisher"`
+	Description string `json:"description,omitempty"`
+	Icon        string `json:"icon,omitempty"`
+	OpenURL     string `json:"open_url,omitempty"`
+	Available   bool   `json:"available"`
+}
+
+func (s *service) workspaceAppCatalog() []workspaceAppListing {
+	ifcLite := workspaceAppListing{
+		appSelection: appSelection{Domain: ifcLiteDomain, AppID: ifcLiteID},
+		Name:         "IFC-Lite",
+		Publisher:    ifcLiteDomain,
+	}
+	if app := s.ifcLiteApp.Load(); app != nil {
+		ifcLite.Available, ifcLite.Description, ifcLite.Icon = true, app.Description, app.Icon
+	}
+	listings := []workspaceAppListing{ifcLite}
+	if s.cde == nil {
+		return listings
+	}
+	builtIns := s.firstPartyApps()
+	if configured := s.config.BuiltInApps; configured != nil {
+		for _, app := range configured.Apps {
+			if _, ok := s.firstPartyApp(app.ID); !ok {
+				builtIns = append(builtIns, application{ID: app.ID})
+			}
+		}
+	}
+	for _, app := range builtIns {
+		listing := workspaceAppListing{
+			appSelection: appSelection{AppID: app.ID},
+			Name:         app.Name,
+			Publisher:    "Subsoil",
+			Description:  app.Description,
+			Icon:         app.Icon,
+			Available:    app.FirstParty != nil,
+		}
+		if listing.Available {
+			listing.OpenURL = connectPath(app.ID)
+		}
+		if listing.Name == "" {
+			switch app.ID {
+			case "opening-maniac":
+				listing.Name = "Opening Maniac"
+			case "fire-expert":
+				listing.Name = "Fire Expert"
+			default:
+				listing.Name = strings.ReplaceAll(app.ID, "-", " ")
+			}
+		}
+		listings = append(listings, listing)
+	}
+	return listings
 }
 
 func (a appRegistration) application(id string) application {
-	return application{ID: id, Name: a.Name, LaunchURL: a.LaunchURL, Handles: a.Handles, FileHandles: a.FileHandles}
+	return application{ID: id, Name: a.Name, Description: a.Description, Icon: a.Icon,
+		LaunchURL: a.LaunchURL, Handles: a.Handles, FileHandles: a.FileHandles}
 }
 
 func validateHandles(handles []capability, files []fileCapability) error {
@@ -178,7 +242,7 @@ func (s *service) registeredApps(w http.ResponseWriter, r *http.Request) {
 			}
 			choices := make([]appChoice, 0, len(apps))
 			for _, app := range apps {
-				choices = append(choices, appChoice{app.AppID, app.Name})
+				choices = append(choices, appChoice{app.AppID, app.Name, app.Description})
 			}
 			writeJSON(w, http.StatusOK, choices)
 		case "POST /workspaces/{workspace}/apps/refresh":
@@ -376,7 +440,7 @@ func (s *service) workspace(w http.ResponseWriter, r *http.Request) {
 		s.workspaceError(w, err)
 		return
 	}
-	settings := map[string]string{"id": owner, "repository": repository}
+	settings := map[string]any{"id": owner, "repository": repository, "available_apps": s.workspaceAppCatalog()}
 	if s.developmentDiscovery != "" {
 		settings["developer_domain"] = "localhost:5173"
 	}

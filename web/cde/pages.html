@@ -5,6 +5,7 @@
   <title>{{.Title}} · Subsoil</title>
   <link rel="icon" href="/brand/symbol.svg" type="image/svg+xml">
   <link rel="stylesheet" href="/cde/style.css">
+  {{if .AppSettings}}<link rel="stylesheet" href="/apps/catalog.css">{{end}}
 {{end}}
 
 {{define "sign-in"}}
@@ -282,10 +283,41 @@
 {{end}}
 
 {{define "apps"}}
+{{if .AppSettings.Notice}}<p class="alert app-settings-notice" role="status">{{.AppSettings.Notice}}</p>{{end}}
+{{with .AppSettings.Catalog}}
+  <section class="app-catalog" aria-labelledby="available-apps-heading">
+    <h2 id="available-apps-heading">Available apps</h2>
+    <ul class="app-catalog-grid">
+      {{range .}}
+      <li class="app-card">
+        <div class="app-card-heading">
+          {{if and .Available .Icon}}<img class="app-card-icon" src="{{.Icon}}" alt="" width="56" height="56">{{end}}
+          <div><h3>{{.Name}}</h3><p>{{.Publisher}}</p></div>
+        </div>
+        {{if and .Available .Description}}<p class="app-card-description">{{.Description}}</p>{{end}}
+        {{if not .Available}}
+        <button class="app-card-action app-card-unavailable" type="button" disabled aria-label="{{.Name}} unavailable">Unavailable</button>
+        {{else if .OpenURL}}
+        <a class="app-card-action" href="{{.OpenURL}}" aria-label="Open {{.Name}}">Open</a>
+        {{else if .Enabled}}
+        <a class="app-card-action" href="#registered-workspace-apps" aria-label="Manage {{.Name}}">Manage</a>
+        {{else}}
+        <form class="app-card-form" method="post" action="/my-workspace/apps">
+          <input type="hidden" name="csrf" value="{{$.CSRF}}">
+          <input type="hidden" name="action" value="enable">
+          <input type="hidden" name="domain" value="{{.Domain}}">
+          <input type="hidden" name="app_id" value="{{.AppID}}">
+          <button class="app-card-action app-card-add" type="submit" aria-label="Add {{.Name}}">Add</button>
+        </form>
+        {{end}}
+      </li>
+      {{end}}
+    </ul>
+  </section>
+{{end}}
 <div class="app-settings">
   <section class="registration" aria-labelledby="register-heading">
     <h2 id="register-heading">Find apps by domain</h2>
-    {{if .AppSettings.Notice}}<p class="alert" role="status">{{.AppSettings.Notice}}</p>{{end}}
     <form method="post" action="/my-workspace/apps">
       <input type="hidden" name="csrf" value="{{.CSRF}}">
       <input type="hidden" name="action" value="discover">
@@ -296,6 +328,7 @@
     <ul>
       {{range .AppSettings.Choices}}
       <li>
+        {{if .Description}}<p>{{.Description}}</p>{{end}}
         <form method="post" action="/my-workspace/apps">
           <input type="hidden" name="csrf" value="{{$.CSRF}}">
           <input type="hidden" name="action" value="enable">
@@ -308,7 +341,7 @@
     </ul>
     {{end}}
   </section>
-  <section class="app-registrations" aria-labelledby="registered-heading">
+  <section class="app-registrations" id="registered-workspace-apps" aria-labelledby="registered-heading">
     <h2 id="registered-heading">Registered apps</h2>
     <ul>
       {{range .AppSettings.Registrations}}
@@ -316,7 +349,7 @@
         <div class="app-heading">
           <strong>{{.Name}}</strong>
           <span>{{.Domain}}</span>
-          {{if not .Enabled}}<span>Disabled. Find the app again to enable it when available.</span>{{end}}
+          {{if .Unavailable}}<span>Unavailable</span>{{end}}
           {{if .Enabled}}
           <form method="post" action="/my-workspace/apps">
             <input type="hidden" name="csrf" value="{{$.CSRF}}">

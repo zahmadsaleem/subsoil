@@ -4,6 +4,7 @@
     {
       "id": "opening-maniac",
       "name": "Opening Maniac",
+      "description": "Plan and coordinate openings for building services.",
       "protocol": "oci-handoff/1",
       "launch_path": "/opening-maniac/open-artifact/",
       "callback_paths": [
@@ -29,6 +30,7 @@
     {
       "id": "fire-expert",
       "name": "Fire Expert",
+      "description": "Design and review fire protection in IFC models.",
       "protocol": "oci-handoff/1",
       "launch_path": "/fire-expert/open-artifact/",
       "callback_paths": [

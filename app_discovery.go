@@ -14,6 +14,7 @@ import (
 	"strings"
 	"time"
 	"unicode"
+	"unicode/utf8"
 )
 
 const appDiscoveryPath = "/.well-known/appspecific/dev.subsoil.handoff.json"
@@ -24,6 +25,8 @@ var domainLabel = regexp.MustCompile(`^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$`)
 type publishedApp struct {
 	ID            string           `json:"id"`
 	Name          string           `json:"name"`
+	Description   string           `json:"description,omitempty"`
+	IconPath      string           `json:"icon_path,omitempty"`
 	Protocol      string           `json:"protocol"`
 	LaunchPath    string           `json:"launch_path"`
 	CallbackPaths []string         `json:"callback_paths"`
@@ -82,6 +85,17 @@ func (a publishedApp) registration(domain, origin string) (appRegistration, erro
 		strings.ContainsFunc(a.Name, unicode.IsControl) || len(a.CallbackPaths) == 0 || len(a.CallbackPaths) > 4 {
 		return appRegistration{}, errors.New("check the app ID, name, handoff protocol, launch path, and callback paths")
 	}
+	if a.Description != strings.TrimSpace(a.Description) || utf8.RuneCountInString(a.Description) > 160 ||
+		strings.ContainsFunc(a.Description, unicode.IsControl) {
+		return appRegistration{}, errors.New("use a single line of plain text up to 160 characters for the app description")
+	}
+	var icon string
+	if a.IconPath != "" {
+		icon, ok = appEndpoint(origin, a.IconPath)
+		if !ok {
+			return appRegistration{}, errors.New("use an exact icon path on the app domain")
+		}
+	}
 	callbacks := make([]string, 0, len(a.CallbackPaths))
 	for _, path := range a.CallbackPaths {
 		callback, ok := appEndpoint(origin, path)
@@ -93,7 +107,7 @@ func (a publishedApp) registration(domain, origin string) (appRegistration, erro
 	if err := validateHandles(a.Handles, a.FileHandles); err != nil {
 		return appRegistration{}, err
 	}
-	return appRegistration{Domain: domain, AppID: a.ID, Name: a.Name, Origin: origin,
+	return appRegistration{Domain: domain, AppID: a.ID, Name: a.Name, Description: a.Description, Icon: icon, Origin: origin,
 		RedirectURIs: callbacks, LaunchURL: launch, Handles: a.Handles, FileHandles: a.FileHandles}, nil
 }
 
@@ -204,11 +218,34 @@ func (s *service) discoverApps(ctx context.Context, value string) ([]appRegistra
 		return nil, badRequest("Enter an app domain such as apps.example.org")
 	}
 	apps, _, err := fetchAppManifest(ctx, client, address, domain, origin)
+	if domain == ifcLiteDomain && ctx.Err() == nil {
+		var verified *appRegistration
+		for _, app := range apps {
+			if app.AppID == ifcLiteID {
+				verified = &app
+				break
+			}
+		}
+		s.ifcLiteApp.Store(verified)
+	}
 	if err != nil {
 		return nil, &apiError{http.StatusBadGateway, "APP_DISCOVERY_FAILED",
 			"Could not verify the app list. Check " + origin + appDiscoveryPath + " and try again."}
 	}
 	return apps, nil
+}
+
+func (s *service) refreshAppCatalog(ctx context.Context) {
+	ticker := time.NewTicker(15 * time.Minute)
+	defer ticker.Stop()
+	for ctx.Err() == nil {
+		s.discoverApps(ctx, ifcLiteDomain)
+		select {
+		case <-ctx.Done():
+			return
+		case <-ticker.C:
+		}
+	}
 }
 
 func (f firstPartyDomain) applications(r io.Reader, browserClient string) ([]application, []byte, error) {

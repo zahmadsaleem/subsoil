@@ -18,11 +18,19 @@ Docker Compose starts the [starter editor](../examples/editor/) at
 
 ## Connect your own app
 
-Serve a JSON document at
+In **Workspace apps**, choose **Open** on a built-in app to pick a file, or
+choose **Add** on IFC-Lite to enable it for your workspace. The catalog shows
+an app as **Unavailable** until Subsoil verifies it in its domain's discovery
+document. IFC-Lite's listing is checked at startup and every 15 minutes.
+
+To make your own app discoverable, serve a JSON document at
 `https://<your-domain>/.well-known/appspecific/dev.subsoil.handoff.json`. Give
 each app a stable lowercase ID, a display name, and exact launch and callback
-paths on that domain. Declare package types, file types, or both. This example
-opens a whole work package or starts at a selected PDF.
+paths on that domain. An app can include a plain-text `description` on one line
+of up to 160 characters and an `icon_path` pointing to an image on its own
+domain. The catalog uses the verified values when provided. Declare package
+types, file types, or both. This example opens a whole work package or starts
+at a selected PDF.
 
 ```json
 {
@@ -31,6 +39,8 @@ opens a whole work package or starts at a selected PDF.
     {
       "id": "drawing-viewer",
       "name": "Drawing viewer",
+      "description": "Open drawings and browse work packages.",
+      "icon_path": "/drawing-viewer/icon.svg",
       "protocol": "oci-handoff/1",
       "launch_path": "/open",
       "callback_paths": ["/oauth/callback"],

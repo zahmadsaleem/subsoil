@@ -73,6 +73,9 @@ func run(args []string) error {
 	}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
+	if svc.identity != nil {
+		go svc.refreshAppCatalog(ctx)
+	}
 
 	result := make(chan error, 2)
 	var authz *http.Server

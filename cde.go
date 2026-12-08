@@ -93,10 +93,14 @@ func (c *cde) routes(mux *http.ServeMux) {
 
 func (c *cde) web(handler http.HandlerFunc) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
+		images := "'self'"
+		if r.URL.Path == cdeAppsPath || strings.HasPrefix(r.URL.Path, cdeAppsPath+"/") {
+			images = c.s.catalogImageSources()
+		}
 		w.Header().Set("Cache-Control", "no-store")
 		w.Header().Set("X-Content-Type-Options", "nosniff")
 		w.Header().Set("Referrer-Policy", "no-referrer")
-		w.Header().Set("Content-Security-Policy", "default-src 'none'; img-src 'self'; script-src 'self'; style-src 'self'; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'")
+		w.Header().Set("Content-Security-Policy", "default-src 'none'; img-src "+images+"; script-src 'self'; style-src 'self'; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'")
 		w.Header().Add("Vary", "HX-Request")
 		handler(w, r)
 	}
