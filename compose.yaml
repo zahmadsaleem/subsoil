@@ -62,7 +62,7 @@ services:
     ports: ["127.0.0.1:5080:5000"]
     environment:
       SUBSOIL_REGISTRAR_FILE: /identity/registrar.json
-      SUBSOIL_BUILTIN_APPS_FILE: /demo/apps/.well-known/dev.subsoil
+      SUBSOIL_BUILTIN_APPS_FILE: /demo/apps/.well-known/appspecific/dev.subsoil.handoff.json
       SUBSOIL_DEVELOPMENT_APP_DISCOVERY: http://app-demo:5173
       SUBSOIL_APPROVAL_FILE: /identity/approval.json
     volumes:

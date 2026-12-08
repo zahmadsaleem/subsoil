@@ -289,7 +289,7 @@ def configure():
 
     built_in = settings.get("built_in_apps")
     if built_in:
-        manifest = Path("/demo/apps/.well-known/dev.subsoil" if local_demo else "/settings/app-discovery.json")
+        manifest = Path("/demo/apps/.well-known/appspecific/dev.subsoil.handoff.json" if local_demo else "/settings/app-discovery.json")
         published = {entry["id"]: entry for entry in json.loads(manifest.read_text())["apps"]}
     for oauth in built_in["apps"] if built_in else []:
         app = published.get(oauth["id"])
