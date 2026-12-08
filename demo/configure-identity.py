@@ -1,8 +1,11 @@
 """Set up workspace clients in a new or existing Keycloak realm."""
 
+import base64
 import json
 import os
 from pathlib import Path
+import secrets
+import tempfile
 import time
 import urllib.error
 import urllib.parse
@@ -12,6 +15,8 @@ import urllib.request
 KEYCLOAK = "http://keycloak:8080"
 REALM = "/admin/realms/subsoil"
 REGISTRAR = "subsoil-registrar"
+APPROVAL_CLIENT = "subsoil-approval"
+DEMO_REVIEW_ROLE = "review:riverside:sharing"
 BRANDING = {
     "displayName": "Subsoil", "displayNameHtml": "Subsoil",
     "loginTheme": "subsoil", "accountTheme": "subsoil",
@@ -50,6 +55,92 @@ def admin_login():
             if attempt == 119:
                 raise
             time.sleep(1)
+
+
+def write_identity(filename, data):
+    directory = Path("/identity")
+    with tempfile.NamedTemporaryFile(mode="w", dir=directory, delete=False) as temporary:
+        json.dump(data, temporary)
+    path = Path(temporary.name)
+    path.chmod(0o400)
+    os.chown(path, 65532, 65532)
+    path.replace(directory / filename)
+
+
+def configure_approval(admin, client, ensure_subject, settings, local_demo):
+    policies = settings.get("approval_policies") or []
+    registered = client(APPROVAL_CLIENT)
+    if not policies:
+        if registered and registered["enabled"]:
+            admin("/clients/" + registered["id"], "PUT", {"enabled": False})
+        return []
+
+    reviewer_roles = sorted({
+        role for policy in policies for gate in policy["gates"] for role in gate["reviewer_roles"]
+    })
+    push_scopes = sorted({"repository:" + policy["repository"] + ":push" for policy in policies})
+    roles = {role["name"]: role for role in admin("/roles")}
+    for name in reviewer_roles + push_scopes:
+        if name not in roles:
+            admin("/roles", "POST", {"name": name})
+            roles[name] = admin("/roles/" + urllib.parse.quote(name, safe=""))
+    if local_demo and DEMO_REVIEW_ROLE in reviewer_roles:
+        writer, = admin("/users?username=writer&exact=true")
+        admin("/users/" + writer["id"] + "/role-mappings/realm", "POST", [roles[DEMO_REVIEW_ROLE]])
+
+    registration = {
+        "clientId": APPROVAL_CLIENT, "protocol": "openid-connect",
+        "enabled": True, "publicClient": False, "standardFlowEnabled": False,
+        "directAccessGrantsEnabled": False, "implicitFlowEnabled": False,
+        "serviceAccountsEnabled": True, "fullScopeAllowed": False,
+        "redirectUris": [], "webOrigins": [],
+        "defaultClientScopes": [], "optionalClientScopes": push_scopes,
+    }
+    if not registered:
+        admin("/clients", "POST", registration)
+        registered = client(APPROVAL_CLIENT)
+    path = "/clients/" + registered["id"]
+    admin(path, "PUT", registration)
+    scopes = {scope["name"]: scope["id"] for scope in admin("/client-scopes")}
+    for name in push_scopes:
+        if name not in scopes:
+            admin("/client-scopes", "POST", {
+                "name": name, "protocol": "openid-connect", "attributes": {"include.in.token.scope": "true"},
+            })
+            scopes = {scope["name"]: scope["id"] for scope in admin("/client-scopes")}
+        admin(path + "/optional-client-scopes/" + scopes[name], "PUT")
+
+    account = admin(path + "/service-account-user")
+    for role_path in (path + "/scope-mappings/realm", "/users/" + account["id"] + "/role-mappings/realm"):
+        stale = [role for role in admin(role_path)
+                 if role["name"].startswith("repository:") and role["name"] not in push_scopes]
+        if stale:
+            admin(role_path, "DELETE", stale)
+        admin(role_path, "POST", [roles[name] for name in push_scopes])
+
+    mapper_path = path + "/protocol-mappers/models"
+    mappers = admin(mapper_path)
+    registry_mapper = next((item for item in mappers
+                            if item["protocolMapper"] == "subsoil-demo-registry-token"), None)
+    mapping = {
+        "name": "Approval publication permissions", "protocol": "openid-connect",
+        "protocolMapper": "subsoil-demo-registry-token",
+        "config": {"registry": settings["registry"], "service": "zot"},
+    }
+    if registry_mapper:
+        admin(mapper_path + "/" + registry_mapper["id"], "PUT", {**mapping, "id": registry_mapper["id"]})
+    else:
+        admin(mapper_path, "POST", mapping)
+    ensure_subject(mapper_path, mappers)
+
+    previous = Path("/identity/approval.json")
+    seed = (json.loads(previous.read_text())["signing_seed"] if previous.exists()
+            else base64.b64encode(secrets.token_bytes(32)).decode("ascii"))
+    secret = admin(path + "/client-secret")["value"]
+    write_identity("approval.json", {
+        "client_id": APPROVAL_CLIENT, "client_secret": secret, "subject": account["id"], "signing_seed": seed,
+    })
+    return reviewer_roles
 
 
 def configure():
@@ -171,16 +262,41 @@ def configure():
             scopes = {scope["name"]: scope for scope in admin("/client-scopes")}
         admin(browser_path + "/optional-client-scopes/" + scopes[name]["id"], "PUT")
 
+    reviewer_roles = configure_approval(admin, client, ensure_subject, settings, local_demo)
     mapper_path = browser_path + "/protocol-mappers/models"
     mappers = admin(mapper_path)
     mapper = next(item for item in mappers if item["protocolMapper"] == "subsoil-demo-registry-token")
     mapper["config"]["workspaceBrowser"] = "true"
+    mapper["config"]["reviewRoles"] = ",".join(reviewer_roles)
     admin(mapper_path + "/" + mapper["id"], "PUT", mapper)
     ensure_subject(mapper_path, mappers)
 
-    for app in settings.get("applications", []):
-        oauth = app.get("first_party")
-        if not oauth:
+    # Registrations created before domain discovery can be re-added by domain.
+    first = 0
+    while True:
+        batch = admin("/clients?" + urllib.parse.urlencode({
+            "clientId": "subsoil-ws-", "search": "true", "first": first, "max": 100,
+        }))
+        for entry in batch:
+            attributes = entry.get("attributes") or {}
+            if (entry["clientId"].startswith("subsoil-ws-") and entry["enabled"]
+                    and attributes.get("subsoil.workspace") and attributes.get("subsoil.app")
+                    and not attributes.get("subsoil.origin")):
+                admin("/clients/" + entry["id"], "PUT", {"enabled": False})
+        if len(batch) < 100:
+            break
+        first += len(batch)
+
+    built_in = settings.get("built_in_apps")
+    if built_in:
+        manifest = Path("/demo/apps/.well-known/dev.subsoil" if local_demo else "/settings/app-discovery.json")
+        published = {entry["id"]: entry for entry in json.loads(manifest.read_text())["apps"]}
+    for oauth in built_in["apps"] if built_in else []:
+        app = published.get(oauth["id"])
+        if app is None:
+            withdrawn = client(oauth["client_id"])
+            if withdrawn and withdrawn["enabled"]:
+                admin("/clients/" + withdrawn["id"], "PUT", {"enabled": False})
             continue
         app_scopes = (
             "repository:project/model:pull", "repository:project/model:push",
@@ -230,14 +346,10 @@ def configure():
         admin(browser_path + "/optional-client-scopes/" + scopes["repository:project/model:push"]["id"], "PUT")
 
     secret = admin(registrar_path + "/client-secret")["value"]
-    temporary = Path("/identity/registrar.tmp")
-    temporary.write_text(json.dumps({
+    write_identity("registrar.json", {
         "client_id": REGISTRAR, "client_secret": secret,
         "issuer": KEYCLOAK + "/realms/subsoil",
-    }))
-    temporary.chmod(0o400)
-    os.chown(temporary, 65532, 65532)
-    temporary.replace("/identity/registrar.json")
+    })
     print("Configured workspace identity and app registration.", flush=True)
 
 

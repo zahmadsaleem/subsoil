@@ -88,6 +88,7 @@ func (s *service) readRelease(ctx context.Context, token, repo, ref string) (str
 	if failure == nil && json.Unmarshal(body, &manifest) != nil {
 		failure = unavailable()
 	}
+	manifest.byteSize = int64(len(body))
 	return fingerprint, manifest, failure
 }
 

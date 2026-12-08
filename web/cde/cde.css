@@ -115,6 +115,35 @@ tbody tr.selected { background: var(--selected); }
 .release-meta, time { color: var(--muted); font-size: .83rem; }
 .release-meta { margin-top: .25rem; }
 td time, .history time { display: block; }
+.approval-menu { position: relative; width: fit-content; margin-top: .25rem; }
+.approval-menu summary { display: flex; align-items: center; gap: .75rem; font-size: .9rem; }
+.approval-menu summary::-webkit-details-marker { display: none; }
+.approval-menu summary::after {
+  content: "";
+  width: .42rem;
+  height: .42rem;
+  border-right: 1.5px solid currentColor;
+  border-bottom: 1.5px solid currentColor;
+  transform: translateY(-.12rem) rotate(45deg);
+}
+.approval-menu form {
+  position: absolute;
+  z-index: 1;
+  inset-inline-start: 0;
+  min-width: 100%;
+  margin-top: .25rem;
+  padding: .2rem;
+  border: 1px solid var(--line);
+  border-radius: .4rem;
+  background: var(--panel);
+  box-shadow: 0 .2rem .65rem rgb(20 38 28 / 12%);
+}
+.approval-menu form button { width: 100%; border: 0; text-align: start; white-space: nowrap; font-size: .9rem; }
+.version-status-menu form { min-width: 8rem; }
+.version-status-menu button:disabled { color: var(--muted); background: transparent; cursor: default; }
+.version-status-menu button[aria-current] { color: var(--ink); background: var(--selected); font-weight: 650; }
+.approval-attribution { color: var(--muted); font-size: .83rem; }
+.approval-attribution time { display: inline; }
 .file-actions { display: flex; flex-wrap: wrap; justify-content: flex-end; align-items: baseline; gap: .55rem; }
 .app-menu summary { color: var(--green); cursor: pointer; font-size: .9rem; }
 .app-actions { margin: .35rem 0 0; padding-left: 1rem; }
@@ -139,7 +168,7 @@ td time, .history time { display: block; }
 .registration button { justify-self: start; }
 .app-registrations > ul { margin: .65rem 0 0; padding: 0; list-style: none; }
 .app-registrations > ul > li { padding: .6rem 0; border-top: 1px solid var(--line); }
-.app-heading { display: flex; align-items: center; justify-content: space-between; gap: .5rem; }
+.app-heading { display: flex; flex-wrap: wrap; align-items: center; gap: .5rem; }
 .app-registrations summary { cursor: pointer; font-size: .9rem; }
 .app-registrations pre { background: var(--surface); padding: .6rem; white-space: pre-wrap; overflow-wrap: anywhere; }
 

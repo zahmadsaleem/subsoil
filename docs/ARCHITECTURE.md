@@ -93,13 +93,26 @@ packages for an exact issued IFC.
 
 ### App registration
 
-The CDE registers the app's display name, launch URL, and the types it can
-open with a `view` or `edit` intent for each. The `handles` list declares
-package types by exact manifest `artifactType`. The `file_handles` list
-declares file types by exact layer `mediaType`. A registration can use
-either list or both. Declaring a file type means the app can start at a
-selected layer in the pinned manifest. The app's OAuth client registration
-specifies the exact callback URLs.
+A workspace owner enters an app publisher’s domain and enables individual apps
+from its discovery document at `https://<domain>/.well-known/dev.subsoil`.
+The domain and each app’s stable `id` identify the registration. The document
+lists the app name, `oci-handoff/1` protocol, and exact launch and OAuth callback
+paths on that origin. Subsoil verifies the document over HTTPS at registration
+and when the workspace owner refreshes the domain. The local Compose demo
+serves its own discovery document at `localhost:5173`.
+
+An app’s `handles` match the package’s exact OCI manifest `artifactType`.
+Its `file_handles` match the exact layer `mediaType` when the user selects a
+file. Each entry specifies one or both of the `view` and `edit` intents.
+Subsoil uses the last verified entries to list compatible actions. On a
+successful refresh it updates the enabled apps and disables any the publisher
+has withdrawn. Newly published apps appear when the user finds apps again.
+
+Subsoil registers an OAuth client with exact callback URLs for each enabled
+workspace app. The registry allows browser calls from enabled, verified
+origins and the operator’s configured `registry_browser_origins`. It checks
+the app’s token for repository and action permissions on every protected
+request.
 
 ### Browser handoff
 
@@ -227,6 +240,26 @@ registry, it authorizes that connection separately. If access is denied,
 tell the user which permission is needed. If a publication request times
 out, check the destination tag and digest before retrying. A registry with
 immutable version names needs to enforce that policy at the destination.
+
+### Approving an issued version
+
+A project can define approval gates for selected artifact types. The CDE
+checks the reviewer's Keycloak role and read access to the exact issue. It
+then signs the decision with its Ed25519 key and publishes it through a
+dedicated Keycloak service account. The signed record and OCI subject both
+identify the issue by its manifest digest. The CDE verifies the record when
+displaying the gate's status. Eligible versions start in WIP. Signed gate
+records move them to Shared, Published or Archived. Each status applies to
+one immutable issue. Repository grants continue to govern who can access
+the files. [Information decisions](ARTIFACT_CATALOG.md#information-decisions)
+
+Envoy verifies the registry JWT and passes the verified client and account
+identity and the full body of each manifest `PUT` to Subsoil's private
+authorization listener. Subsoil reserves the Information Decision artifact
+type and its approval tags for the review service. Zot enforces the
+repository grant. The authorization listener stays on the private network,
+and the Compose stacks give Envoy a private network connection to Zot.
+Envoy denies manifest writes if the authorization listener is unavailable.
 
 ## The Subsoil example
 

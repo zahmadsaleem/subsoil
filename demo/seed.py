@@ -2,6 +2,7 @@
 import hashlib, json, os, pathlib, time, urllib.error, urllib.parse, urllib.request
 REGISTRY=os.getenv('REGISTRY_URL','http://registry:8080')
 ISSUER=os.getenv('KEYCLOAK_URL','http://keycloak:8080/realms/subsoil')
+SUBSOIL=os.getenv('SUBSOIL_URL','http://subsoil:5000')
 PUBLIC_REGISTRY=os.getenv('REGISTRY_PUBLIC','http://localhost:5001')
 SEED_SECRET=os.getenv('SEED_SECRET','demo-seed-secret')
 def request(url, method='GET', body=None, token=None, content_type=None):
@@ -22,6 +23,7 @@ def upload(data, token):
     with request(location,'PUT',data,token,'application/octet-stream') as response: assert response.status==201
 for attempt in range(120):
     try:
+        with request(SUBSOIL+'/healthz'): pass
         token=login()
         with request(REGISTRY+'/v2/',token=token): pass
         break
@@ -56,8 +58,16 @@ def seed_artifact(tag, artifact_type, files, annotations):
         'layers': layers,
         'annotations': annotations,
     }, separators=(',', ':')).encode()
-    with request(target, 'PUT', manifest, token, 'application/vnd.oci.image.manifest.v1+json') as response:
-        assert response.status == 201
+    # The gateway can start before it resolves the manifest authorization service.
+    for attempt in range(30):
+        try:
+            with request(target, 'PUT', manifest, token, 'application/vnd.oci.image.manifest.v1+json') as response:
+                assert response.status == 201
+            break
+        except urllib.error.HTTPError as error:
+            if error.code != 503 or attempt == 29:
+                raise
+            time.sleep(1)
     print(f'Published project/model:{tag} to Zot.', flush=True)
 
 

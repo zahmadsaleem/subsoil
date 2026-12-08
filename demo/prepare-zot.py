@@ -28,7 +28,6 @@ for attempt in range(120):
         pathlib.Path('/config/zot.json').write_text(json.dumps(config))
         if 'FILES_PUBLIC' in os.environ:
             envoy = pathlib.Path('/demo/envoy.yaml').read_text()
-            envoy = envoy.replace('http://localhost:5080', os.environ['FILES_PUBLIC'])
             envoy = envoy.replace('http://localhost:8080/realms/subsoil', PUBLIC_ISSUER)
             pathlib.Path('/envoy/envoy.yaml').write_text(envoy)
         print('Configured Zot with the Keycloak realm public certificate.', flush=True)

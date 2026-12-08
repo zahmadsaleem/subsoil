@@ -145,6 +145,55 @@
           <span class="copy-status" role="status"></span>
         </div>
         {{if .AppsUnavailable}}<p class="app-notice" role="status">Apps couldn’t be loaded. Refresh to try again.</p>{{end}}
+        {{with .VersionStatus}}
+        <section class="history" aria-labelledby="version-status-title">
+          <h3 id="version-status-title">Version status</h3>
+          {{if .Unavailable}}
+          <p>Version status couldn’t be checked. Refresh to try again.</p>
+          {{else}}
+          {{if .CanChange}}
+          <details class="approval-menu version-status-menu">
+            <summary class="button">{{.Label}}</summary>
+            <form action="{{$.Path}}/approve" method="post">
+              <input type="hidden" name="csrf" value="{{$.CSRF}}">
+              <input type="hidden" name="version" value="{{$.Fingerprint}}">
+              {{range .Options}}
+              <button type="submit" name="gate" value="{{.GateID}}"{{if not .GateID}} disabled{{end}}{{if .Current}} aria-current="true"{{end}}>{{.Label}}</button>
+              {{end}}
+            </form>
+          </details>
+          {{else}}
+          <p>{{.Label}}</p>
+          {{end}}
+          {{if not .DecidedAt.IsZero}}
+          <p class="approval-attribution">{{if .Reviewer}}By {{.Reviewer}} · {{end}}<time datetime="{{.Timestamp}}">{{.Date}}</time></p>
+          {{end}}
+          {{end}}
+        </section>
+        {{end}}
+        {{range .Approvals}}
+        <section class="history" aria-label="{{.Title}}">
+          <h3>{{.Title}}</h3>
+          {{if .Unavailable}}
+          <p>Approval status couldn’t be checked. Refresh to try again.</p>
+          {{else if not .DecidedAt.IsZero}}
+          <p>Approved</p>
+          <p class="approval-attribution">{{if .Reviewer}}By {{.Reviewer}} · {{end}}<time datetime="{{.Timestamp}}">{{.Date}}</time></p>
+          {{else if .CanApprove}}
+          <details class="approval-menu">
+            <summary class="button">Awaiting approval</summary>
+            <form action="{{$.Path}}/approve" method="post">
+              <input type="hidden" name="csrf" value="{{$.CSRF}}">
+              <input type="hidden" name="version" value="{{$.Fingerprint}}">
+              <input type="hidden" name="gate" value="{{.ID}}">
+              <button type="submit">Approve</button>
+            </form>
+          </details>
+          {{else}}
+          <p>Awaiting approval</p>
+          {{end}}
+        </section>
+        {{end}}
         <ul class="downloads">
           {{range .Files}}
           <li class="release-file">
@@ -235,27 +284,29 @@
 {{define "apps"}}
 <div class="app-settings">
   <section class="registration" aria-labelledby="register-heading">
-    <h2 id="register-heading">Register an app</h2>
-    {{if .AppSettings.Notice}}<p class="alert" role="alert">{{.AppSettings.Notice}}</p>{{end}}
+    <h2 id="register-heading">Find apps by domain</h2>
+    {{if .AppSettings.Notice}}<p class="alert" role="status">{{.AppSettings.Notice}}</p>{{end}}
     <form method="post" action="/my-workspace/apps">
       <input type="hidden" name="csrf" value="{{.CSRF}}">
-      {{with .AppSettings.Form}}
-      <label>App name <input name="name" value="{{.Name}}" required maxlength="80"></label>
-      <label>Callback URLs <textarea name="callbacks" rows="2" required>{{.Callbacks}}</textarea></label>
-      <label>Launch URL <input name="launch_url" type="url" value="{{.LaunchURL}}"></label>
-      <fieldset>
-        <legend>Package types</legend>
-        <label>View package types <input name="view_packages" value="{{.ViewPackages}}" placeholder="application/vnd.subsoil.demo.work-package.v1"></label>
-        <label>Edit package types <input name="edit_packages" value="{{.EditPackages}}"></label>
-      </fieldset>
-      <fieldset>
-        <legend>File types</legend>
-        <label>View file types <input name="view_files" value="{{.ViewFiles}}" placeholder="application/pdf, image/png"></label>
-        <label>Edit file types <input name="edit_files" value="{{.EditFiles}}"></label>
-      </fieldset>
-      {{end}}
-      <button class="primary" type="submit">Register app</button>
+      <input type="hidden" name="action" value="discover">
+      <label>App domain <input name="domain" value="{{.AppSettings.Domain}}" placeholder="apps.example.org" required maxlength="253"></label>
+      <button class="primary" type="submit">Find apps</button>
     </form>
+    {{if .AppSettings.Discovered}}
+    <ul>
+      {{range .AppSettings.Choices}}
+      <li>
+        <form method="post" action="/my-workspace/apps">
+          <input type="hidden" name="csrf" value="{{$.CSRF}}">
+          <input type="hidden" name="action" value="enable">
+          <input type="hidden" name="domain" value="{{.Domain}}">
+          <input type="hidden" name="app_id" value="{{.AppID}}">
+          <button class="quiet" type="submit">Enable {{.Name}}</button>
+        </form>
+      </li>
+      {{else}}<li>This domain has published an empty app list.</li>{{end}}
+    </ul>
+    {{end}}
   </section>
   <section class="app-registrations" aria-labelledby="registered-heading">
     <h2 id="registered-heading">Registered apps</h2>
@@ -264,16 +315,26 @@
       <li>
         <div class="app-heading">
           <strong>{{.Name}}</strong>
+          <span>{{.Domain}}</span>
+          {{if not .Enabled}}<span>Disabled. Find the app again to enable it when available.</span>{{end}}
+          {{if .Enabled}}
+          <form method="post" action="/my-workspace/apps">
+            <input type="hidden" name="csrf" value="{{$.CSRF}}">
+            <input type="hidden" name="action" value="refresh">
+            <input type="hidden" name="domain" value="{{.Domain}}">
+            <button type="submit" class="quiet" aria-label="Refresh apps from {{.Domain}}">Refresh domain</button>
+          </form>
+          {{end}}
           <form method="post" action="/my-workspace/apps/{{.ID}}/remove">
             <input type="hidden" name="csrf" value="{{$.CSRF}}">
             <button type="submit" class="quiet" aria-label="Remove {{.Name}}">Remove</button>
           </form>
         </div>
-        <details{{if .Added}} open{{end}}>
+        {{if .Enabled}}<details{{if .Added}} open{{end}}>
           <summary>App configuration</summary>
           <pre>{{.Config}}</pre>
           <div><button type="button" data-copy-link="{{.Config}}" data-copy-message="Configuration copied">Copy app configuration</button> <span class="copy-status" role="status"></span></div>
-        </details>
+        </details>{{end}}
       </li>
       {{else}}<li>Apps you register in this workspace will appear here.</li>{{end}}
     </ul>

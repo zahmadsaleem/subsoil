@@ -6,38 +6,50 @@ the handoff and standards for independent implementations.
 
 ## Try the starter editor
 
-The demo allows the [starter editor](../examples/editor/) on port 5173.
-Run it from the repository root.
-
-```sh
-python3 -m http.server 5173 --bind 127.0.0.1 --directory examples/editor
-```
+Docker Compose starts the [starter editor](../examples/editor/) at
+`localhost:5173` alongside Subsoil.
 
 1. Sign in to the [local CDE](http://localhost:5080/) with a verified account.
    Open **My workspace**, set it up if prompted, and select **Workspace apps**.
-2. Use `http://localhost:5173/` as the callback and launch URL. Enter
-   `application/vnd.subsoil.demo.notes.v1` under **Edit package types**,
-   register the app, and copy its configuration. In **My workspace**, open
-   `notes-v1` and choose **Edit with** your app. Paste the configuration into
-   the editor and sign in.
+2. Find apps at `localhost:5173`, enable **Text editor**, and copy its app
+   configuration. In **My workspace**, open `notes-v1` and choose **Edit with
+   Text editor**. Paste the configuration into the editor and sign in.
 3. Edit the text, publish `notes-v2`, and refresh Subsoil to see the new version.
 
 ## Connect your own app
 
-Register the exact callback URLs under `http://localhost:5173`, one per line. An app
-with a launch URL can declare package types, file types, or both. This
-registration lets an app open a work package and handle its PDFs individually.
+Serve a JSON document at `https://<your-domain>/.well-known/dev.subsoil`. Give
+each app a stable lowercase ID, a display name, and exact launch and callback
+paths on that domain. Declare package types, file types, or both. This example
+opens a whole work package or starts at a selected PDF.
 
 ```json
 {
-  "handles": [
-    {"artifact_type": "application/vnd.subsoil.demo.work-package.v1", "intents": ["view"]}
-  ],
-  "file_handles": [
-    {"media_type": "application/pdf", "intents": ["view"]}
+  "version": 1,
+  "apps": [
+    {
+      "id": "drawing-viewer",
+      "name": "Drawing viewer",
+      "protocol": "oci-handoff/1",
+      "launch_path": "/open",
+      "callback_paths": ["/oauth/callback"],
+      "handles": [
+        {"artifact_type": "application/vnd.subsoil.demo.work-package.v1", "intents": ["view"]}
+      ],
+      "file_handles": [
+        {"media_type": "application/pdf", "intents": ["view"]}
+      ]
+    }
   ]
 }
 ```
+
+In **Workspace apps**, enter the domain, select **Find apps**, then enable the
+app you want. Select **Refresh domain** to pick up publisher changes for apps
+you already enabled. For the workspace API, post `{"domain":"apps.example.org"}`
+to `/workspaces/{workspace}/apps/discover`, then post the domain and selected
+`app_id` to `/workspaces/{workspace}/apps`. Post the domain to
+`/workspaces/{workspace}/apps/refresh` to refresh the enabled apps.
 
 Use the issuer, registry origin, public client ID, and repository from **App
 configuration**. Request `repository:<repository>:pull` to open files and
@@ -48,18 +60,51 @@ Keycloak grants access only to the registered workspace.
 
 ### Open a work package
 
-In **My workspace**, select **Add sample work package**. Register the starter
-app with the package and file types above in **View package types** and
-**View file types**. Open **Level 02 coordination** and launch it with
-**Open package with…** to browse the release, or choose **Open with…** next to
-the drawing or checklist to start with that PDF. Paste the app configuration
-and sign in to let it fetch the pinned manifest and files directly from Zot.
+In **My workspace**, select **Add sample work package**. Enable **Package
+viewer** from `localhost:5173` and copy its configuration. Open **Level 02
+coordination** and choose **Open package with…** to browse the release, or
+choose **Open with…** next to the drawing or checklist to start with that PDF.
+Paste the app configuration and sign in to fetch the pinned manifest and
+files directly from Zot.
+
+### Publish the built-in app list
+
+The built-in apps use the [same discovery document](../demo/apps/.well-known/dev.subsoil).
+Serve that document at `https://apps.subsoil.dev/.well-known/dev.subsoil`
+before deploying the hosted stack. The deployment verifies the published list
+and passes it to Subsoil and Keycloak. The `built_in_apps` configuration
+pins the domain, approved app IDs, and OAuth callbacks. Additional trusted
+browser origins can be set in `registry_browser_origins`.
+
+## Try version status
+
+In the local Compose demo, sign in as `writer` with `writer-demo-password`.
+Open an IFC issue or the Riverside work package. In **Version status**,
+open the **WIP** dropdown and choose **Shared**. A reviewer can move a
+Shared version to **Published** or archive a version from any active
+state. **Archived** is final and the files remain available under their
+repository permissions. Readers see the status, reviewer and decision
+time for the version they opened.
+
+Set eligible package types and reviewer roles in the repository's
+`approval_policies` entry. The
+[demo settings](../demo/subsoil.json) show the fields. Set
+`eligible_artifact_types` to the exact OCI artifact types and give each
+gate an ID, purpose, title and reviewer roles. The `sharing`, `publishing`
+and `archiving` purposes control the corresponding status changes. Use
+one gate per status and assign its reviewer roles independently. The
+initializer creates the roles and gives the local demo writer the
+Riverside reviewer role.
+For hosted projects, assign the configured reviewer roles in Keycloak
+before reviewers sign in. The identity volume contains the service
+credential and persistent signing key. Keep the volume when upgrading so
+Subsoil can verify decisions it signed.
 
 ## Prompt for a coding agent
 
 ```text
-Build a browser app on http://localhost:5173 that opens and publishes files
-in a Subsoil workspace. Use the contract and starter editor at
+Build a browser app that opens and publishes files in a Subsoil workspace.
+Publish its discovery document at /.well-known/dev.subsoil on its domain. Use the contract and starter editor at
 https://github.com/zahmadsaleem/subsoil/blob/main/docs/ARCHITECTURE.md
 and https://github.com/zahmadsaleem/subsoil/tree/main/examples/editor.
 Use my workspace app configuration from the guide at

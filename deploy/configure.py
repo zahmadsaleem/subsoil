@@ -29,26 +29,22 @@ def sync_first_party_apps():
     path = OUTPUT / "subsoil.json"
     config = json.loads(path.read_text())
     demo = json.loads((DEMO / "subsoil.json").read_text())
-    apps = config.get("applications") or []
-    existing = {app["id"]: app for app in apps}
-    additions = []
-    for app in demo["applications"]:
-        if not app.get("first_party"):
-            continue
-        current = existing.get(app["id"])
-        if current is None:
-            additions.append(app)
-        elif current != app:
-            raise SystemExit(f"Existing app {app['id']} conflicts with the first-party registration.")
-    if not additions:
+    original = config.copy()
+    config.pop("applications", None)
+    config.setdefault("built_in_apps", demo["built_in_apps"])
+    config.setdefault("registry_browser_origins", [config["cde"]["origin"], "https://apps.subsoil.dev"])
+    app_manifest = OUTPUT / "app-discovery.json"
+    if not app_manifest.exists():
+        app_manifest.write_text('{"version":1,"apps":[]}\n')
+        app_manifest.chmod(0o644)
+    if config == original:
         return
-    config["applications"] = apps + additions
     with tempfile.TemporaryDirectory(dir=OUTPUT, prefix=".subsoil-") as directory:
         updated = pathlib.Path(directory) / path.name
         updated.write_text(json.dumps(config, indent=2) + "\n")
         updated.chmod(stat.S_IMODE(path.stat().st_mode))
         updated.replace(path)
-    print("Added first-party app registrations.")
+    print("Configured the built-in app domain and OAuth clients.")
 
 
 def main():
@@ -81,6 +77,7 @@ def main():
     subsoil = json.loads((DEMO / "subsoil.json").read_text())
     subsoil.update(registry=registry, authorization_server=issuer)
     subsoil["cde"]["origin"] = files
+    subsoil["registry_browser_origins"] = [files, "https://apps.subsoil.dev"]
     realm = json.loads((DEMO / "keycloak" / "realm.json").read_text())
     realm["sslRequired"] = "all"
     realm["clients"] = [c for c in realm["clients"] if c["clientId"] != "wrong-audience"]
@@ -116,6 +113,9 @@ def main():
         imported.write_text(json.dumps(realm, indent=2) + "\n")
         # Unprivileged containers read these files through their direct mounts.
         # The enclosing directory keeps the originals private on the host.
+        app_manifest = generated / "app-discovery.json"
+        app_manifest.write_text('{"version":1,"apps":[]}\n')
+        app_manifest.chmod(0o644)
         subsoil_config.chmod(0o644)
         imported.chmod(0o644)
         env_file = generated / "compose.env"

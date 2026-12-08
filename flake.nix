@@ -13,8 +13,8 @@
           src = pkgs.lib.fileset.toSource {
             root = ./.;
             fileset = pkgs.lib.fileset.unions [
-              ./go.mod ./main.go ./service.go ./registry.go ./handoff.go
-              ./workflow_test.go ./web ./assets/brand ./LICENSE
+              (pkgs.lib.fileset.fileFilter (file: file.hasExt "go") ./.)
+              ./go.mod ./web ./assets/brand ./demo/model.ifc ./demo/work-package ./LICENSE
             ];
           };
           vendorHash = null;

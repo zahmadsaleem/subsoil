@@ -84,10 +84,8 @@ func (s *service) availableApps(ctx context.Context, token, repo string) ([]appl
 	}
 	apps := s.firstPartyApps()
 	for _, app := range registrations {
-		if app.LaunchURL != "" {
-			apps = append(apps, application{
-				ID: app.ID, Name: app.Name, LaunchURL: app.LaunchURL, Handles: app.Handles, FileHandles: app.FileHandles,
-			})
+		if app.Enabled {
+			apps = append(apps, app.application(app.ID))
 		}
 	}
 	return apps, nil

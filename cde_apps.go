@@ -4,7 +4,6 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/url"
-	"slices"
 	"strconv"
 	"strings"
 )
@@ -13,60 +12,15 @@ const cdeAppsPath = cdeWorkspacePath + "/apps"
 
 type cdeAppSettings struct {
 	Registrations []cdeAppRow
-	Form          cdeAppForm
+	Choices       []appRegistration
+	Domain        string
 	Notice        string
+	Discovered    bool
 }
 
 type cdeAppRow struct {
-	ID, Name, Config string
-	Added            bool
-}
-
-type cdeAppForm struct {
-	Name, Callbacks, LaunchURL, ViewPackages, EditPackages, ViewFiles, EditFiles string
-}
-
-func cdeTypeFields(values string) []string {
-	return strings.FieldsFunc(values, func(char rune) bool {
-		return char == ',' || char == '\n' || char == '\r'
-	})
-}
-
-func cdeDeclaredTypes(view, edit string) (types []string, intents map[string][]string) {
-	intents = make(map[string][]string)
-	for _, field := range []struct{ values, intent string }{{view, "view"}, {edit, "edit"}} {
-		for _, raw := range cdeTypeFields(field.values) {
-			value := strings.TrimSpace(raw)
-			if value == "" {
-				continue
-			}
-			if len(intents[value]) == 0 {
-				types = append(types, value)
-			}
-			if !slices.Contains(intents[value], field.intent) {
-				intents[value] = append(intents[value], field.intent)
-			}
-		}
-	}
-	return types, intents
-}
-
-func (form cdeAppForm) registration() appRegistration {
-	result := appRegistration{Name: form.Name, LaunchURL: strings.TrimSpace(form.LaunchURL)}
-	for _, raw := range strings.Split(form.Callbacks, "\n") {
-		if callback := strings.TrimSpace(raw); callback != "" {
-			result.RedirectURIs = append(result.RedirectURIs, callback)
-		}
-	}
-	packages, packageIntents := cdeDeclaredTypes(form.ViewPackages, form.EditPackages)
-	for _, mediaType := range packages {
-		result.Handles = append(result.Handles, capability{mediaType, packageIntents[mediaType]})
-	}
-	files, fileIntents := cdeDeclaredTypes(form.ViewFiles, form.EditFiles)
-	for _, mediaType := range files {
-		result.FileHandles = append(result.FileHandles, fileCapability{mediaType, fileIntents[mediaType]})
-	}
-	return result
+	ID, Name, Domain, Config string
+	Added, Enabled           bool
 }
 
 func (c *cde) apps(w http.ResponseWriter, r *http.Request) {
@@ -81,8 +35,9 @@ func (c *cde) apps(w http.ResponseWriter, r *http.Request) {
 		c.storeProblem(w, r, page, status)
 		return
 	}
-	settings := &cdeAppSettings{
-		Form: cdeAppForm{Callbacks: developerOrigin + "/", LaunchURL: developerOrigin + "/"},
+	settings := &cdeAppSettings{}
+	if c.s.developmentDiscovery != "" {
+		settings.Domain = "localhost:5173"
 	}
 	page.AppSettings = settings
 	status = http.StatusOK
@@ -90,28 +45,39 @@ func (c *cde) apps(w http.ResponseWriter, r *http.Request) {
 		if !cdeValidForm(w, r, session) {
 			return
 		}
-		if app := r.PathValue("app"); app != "" {
-			if failure := c.s.removeWorkspaceApp(r.Context(), owner, app); failure != nil {
-				status, settings.Notice = failure.status, failure.Message
-			} else {
-				http.Redirect(w, r, cdeAppsPath, http.StatusSeeOther)
+		domain := strings.TrimSpace(r.PostForm.Get("domain"))
+		var failure *apiError
+		switch r.PostForm.Get("action") {
+		case "discover":
+			settings.Domain = domain
+			settings.Choices, failure = c.s.discoverApps(r.Context(), domain)
+			settings.Discovered = failure == nil
+		case "refresh":
+			failure = c.s.refreshWorkspaceApps(r.Context(), owner, domain)
+			if failure == nil {
+				http.Redirect(w, r, cdeAppsPath+"?refreshed=1", http.StatusSeeOther)
 				return
 			}
-		} else {
-			fields := r.PostForm
-			settings.Form = cdeAppForm{
-				Name: fields.Get("name"), Callbacks: fields.Get("callbacks"), LaunchURL: fields.Get("launch_url"),
-				ViewPackages: fields.Get("view_packages"), EditPackages: fields.Get("edit_packages"),
-				ViewFiles: fields.Get("view_files"), EditFiles: fields.Get("edit_files"),
-			}
-			app, failure := c.s.createWorkspaceApp(r.Context(), owner, settings.Form.registration())
-			if failure != nil {
-				status, settings.Notice = failure.status, failure.Message
-			} else {
+		case "enable":
+			settings.Domain = domain
+			var app registeredApp
+			app, failure = c.s.createWorkspaceApp(r.Context(), owner, appSelection{domain, r.PostForm.Get("app_id")})
+			if failure == nil {
 				http.Redirect(w, r, cdeAppsPath+"?added="+url.QueryEscape(app.ID), http.StatusSeeOther)
 				return
 			}
+		default:
+			failure = c.s.removeWorkspaceApp(r.Context(), owner, r.PathValue("app"))
+			if failure == nil {
+				http.Redirect(w, r, cdeAppsPath, http.StatusSeeOther)
+				return
+			}
 		}
+		if failure != nil {
+			status, settings.Notice = failure.status, failure.Message
+		}
+	} else if r.URL.Query().Get("refreshed") == "1" {
+		settings.Notice = "App list refreshed."
 	}
 	apps, err := c.s.listWorkspaceApps(r.Context(), owner)
 	if err != nil {
@@ -124,7 +90,8 @@ func (c *cde) apps(w http.ResponseWriter, r *http.Request) {
 			RedirectURI string `json:"redirect_uri"`
 		}{app, app.RedirectURIs[0]}, "", "  ")
 		settings.Registrations = append(settings.Registrations, cdeAppRow{
-			ID: app.ID, Name: app.Name, Config: string(config), Added: r.URL.Query().Get("added") == app.ID,
+			ID: app.ID, Name: app.Name, Domain: app.Domain, Config: string(config),
+			Added: r.URL.Query().Get("added") == app.ID, Enabled: app.Enabled,
 		})
 	}
 	c.render(w, r, status, "page", page)

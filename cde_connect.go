@@ -223,7 +223,7 @@ func (c *cde) pickAppFiles(r *http.Request, token string, app application, repos
 	slices.Sort(tags)
 	slices.Reverse(tags)
 	for _, tag := range slices.Compact(tags) {
-		if !tagPattern.MatchString(tag) {
+		if !tagPattern.MatchString(tag) || strings.HasPrefix(tag, approvalTagPrefix) {
 			continue
 		}
 		fingerprint, manifest, failure := c.s.readRelease(r.Context(), token, repository, tag)

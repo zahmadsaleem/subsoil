@@ -28,7 +28,7 @@ function readConfig(value) {
   if (safeAddress(value.registry).origin !== value.registry ||
       new URL(value.redirect_uri).href !== location.origin + location.pathname ||
       !/^workspaces\/[a-f0-9-]{36}\/scratch$/.test(value.repository) ||
-      typeof value.client_id !== 'string' || !Array.isArray(value.handles)) {
+      typeof value.client_id !== 'string' || (value.handles != null && !Array.isArray(value.handles))) {
     throw Error('Paste the configuration for this app from Workspace apps.');
   }
   safeAddress(value.issuer);
@@ -135,7 +135,7 @@ async function openFile() {
   const pointer = handoff.source.digest;
   const manifest = JSON.parse(decoder.decode(await checked(await registry(base + '/manifests/' + pointer), pointer)));
   const type = manifest.artifactType;
-  const capability = config.handles.some(handle => handle.artifact_type === type && handle.intents.includes(handoff.intent));
+  const capability = (config.handles || []).some(handle => handle.artifact_type === type && handle.intents.includes(handoff.intent));
   if (layer !== undefined || (type === packageType && capability)) {
     await openPackage(base, manifest, layer);
     return;

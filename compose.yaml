@@ -15,6 +15,12 @@ services:
     volumes:
       - ./demo/keycloak/realm.json:/opt/keycloak/data/import/subsoil-realm.json:ro
       - keycloak-data:/opt/keycloak/data
+  app-demo:
+    image: python:3.14-slim
+    command: ["python", "-m", "http.server", "5173", "--directory", "/editor"]
+    ports: ["127.0.0.1:5173:5173"]
+    volumes:
+      - ./examples/editor:/editor:ro
   identity-init:
     image: python:3.14-slim
     command: ["python", "/demo/configure-identity.py"]
@@ -35,6 +41,7 @@ services:
   zot:
     image: ghcr.io/project-zot/zot:v2.1.23
     command: ["serve", "/config/zot.json"]
+    networks: [registry-storage]
     volumes:
       - zot-config:/config:ro
       - zot-data:/var/lib/zot
@@ -43,28 +50,32 @@ services:
   registry:
     image: envoyproxy/envoy:v1.40.2
     command: ["envoy", "-c", "/etc/envoy/envoy.yaml", "--log-level", "warn"]
+    networks: [default, registry-storage]
     ports: ["127.0.0.1:5001:8080"]
     volumes:
       - ./demo/envoy.yaml:/etc/envoy/envoy.yaml:ro
       - zot-config:/config:ro
-    depends_on: [zot, keycloak]
+    depends_on: [zot, keycloak, subsoil]
   subsoil:
     build: .
-    command: ["serve", "--config", "/demo/subsoil.json", "--listen", "0.0.0.0:5000"]
+    command: ["serve", "--config", "/demo/subsoil.json", "--listen", "0.0.0.0:5000", "--registry-authz-listen", "0.0.0.0:5002"]
     ports: ["127.0.0.1:5080:5000"]
     environment:
       SUBSOIL_REGISTRAR_FILE: /identity/registrar.json
+      SUBSOIL_BUILTIN_APPS_FILE: /demo/apps/.well-known/dev.subsoil
+      SUBSOIL_DEVELOPMENT_APP_DISCOVERY: http://app-demo:5173
+      SUBSOIL_APPROVAL_FILE: /identity/approval.json
     volumes:
       - ./demo/subsoil.json:/demo/subsoil.json:ro
+      - ./demo/apps:/demo/apps:ro
       - identity:/identity:ro
     depends_on:
-      registry: {condition: service_started}
       identity-init: {condition: service_completed_successfully}
   seed:
     image: python:3.14-slim
     command: ["python", "/demo/seed.py"]
     volumes: ["./demo:/demo:ro"]
-    depends_on: [registry]
+    depends_on: [registry, subsoil]
   smoke:
     profiles: ["test"]
     image: python:3.14-slim
@@ -83,3 +94,6 @@ volumes:
   keycloak-data:
   zot-config:
   zot-data:
+networks:
+  registry-storage:
+    internal: true

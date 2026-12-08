@@ -133,11 +133,13 @@ def main():
     read_app = oauth("reader", scope, "subsoil-fire-expert", callback)
     write_app = oauth("writer", scope, "subsoil-fire-expert", callback)
     assert read_app["scope"] == "repository:project/model:pull"
-    assert claims(write_app["access_token"])["access"] == [
+    write_grants = claims(write_app["access_token"])["access"]
+    assert [dict(grant, actions=sorted(grant["actions"])) for grant in write_grants] == [
         {"type": "repository", "name": "project/model", "actions": ["pull", "push"]},
     ]
-    assert response(REGISTRY + "/v2/project/model/blobs/uploads/", "POST", b"", read_app["access_token"],
-                    headers={"Origin": APP_ORIGIN}).status in (401, 403)
+    denied_upload = response(REGISTRY + "/v2/project/model/blobs/uploads/", "POST", b"",
+                             read_app["access_token"], headers={"Origin": APP_ORIGIN})
+    assert denied_upload.status in (401, 403), denied_upload.status
     workspace_request = oauth("writer", "workspace:read workspace:write", "subsoil-fire-expert", callback)
     assert claims(workspace_request["access_token"])["access"] == []
     report.append("The first-party OAuth client issued separate repository grants for reader and writer")
@@ -154,6 +156,23 @@ def main():
     assert saved.headers.get("Access-Control-Allow-Origin") == APP_ORIGIN
     assert "docker-content-digest" in saved.headers["Access-Control-Expose-Headers"].lower()
     assert saved.headers['Docker-Content-Digest']==sha(raw)
+    candidate = dict(updated, artifactType="application/vnd.subsoil.information-decision.v1")
+    approval = json.dumps(candidate, separators=(",", ":")).encode()
+    for reference, attempted in (
+        ("approval-by-contributor", approval),
+        (sha(approval), approval),
+        ("subsoil-approval-protected-tag", raw),
+    ):
+        rejected = response(
+            REGISTRY + "/v2/project/model/manifests/" + reference, "PUT", attempted, write_app["access_token"],
+            updated["mediaType"], headers={
+                "Origin": APP_ORIGIN, "X-Subsoil-Verified-Client": "subsoil-approval",
+                "X-Subsoil-Verified-Subject": claims(write_app["access_token"])["sub"],
+            },
+        )
+        assert rejected.status == 403 and b"only be published by the Subsoil review service" in rejected.read()
+        assert rejected.headers.get("Access-Control-Allow-Origin") == APP_ORIGIN
+    report.append("Envoy blocked contributor approval uploads by tag and digest and protected the approval tag namespace")
     reopened=response(REGISTRY+'/v2/project/model/manifests/'+sha(raw),token=reader['access_token']);assert reopened.read()==raw
     assert response(REGISTRY+'/v2/project/model/blobs/'+sha(edited),token=reader['access_token']).read()==edited
     versions=response(SUBSOIL+'/files/project/model/tags/list',token=token);assert tag in json.load(versions)['tags']

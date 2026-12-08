@@ -37,22 +37,29 @@ type appOAuth struct {
 }
 
 type configuration struct {
-	Registry            string        `json:"registry"`
-	RegistryUpstream    string        `json:"registry_upstream"`
-	AuthorizationServer string        `json:"authorization_server"`
-	ClientID            string        `json:"client_id"`
-	Scopes              []string      `json:"scopes"`
-	Applications        []application `json:"applications"`
-	CDE                 *cdeConfig    `json:"cde,omitempty"`
+	Registry            string            `json:"registry"`
+	RegistryUpstream    string            `json:"registry_upstream"`
+	AuthorizationServer string            `json:"authorization_server"`
+	ClientID            string            `json:"client_id"`
+	Scopes              []string          `json:"scopes"`
+	Applications        []application     `json:"-"`
+	BuiltInApps         *firstPartyDomain `json:"built_in_apps,omitempty"`
+	RegistryOrigins     []string          `json:"registry_browser_origins,omitempty"`
+	ApprovalPolicies    []approvalPolicy  `json:"approval_policies,omitempty"`
+	CDE                 *cdeConfig        `json:"cde,omitempty"`
 }
 
 type service struct {
-	config       configuration
-	upstream     string
-	issuerOrigin string
-	client       *http.Client
-	identity     *identity
-	cde          *cde
+	config               configuration
+	upstream             string
+	issuerOrigin         string
+	client               *http.Client
+	identity             *identity
+	cde                  *cde
+	approvals            *approvalService
+	appDiscovery         *http.Client
+	localDiscovery       *http.Client
+	developmentDiscovery string
 }
 
 var hostname = regexp.MustCompile(`(?i)^[a-z0-9][a-z0-9.-]*$`)
@@ -102,6 +109,23 @@ func newService(config configuration) (*service, error) {
 		return nil, errors.New("configure the browser's OAuth client and scopes")
 	}
 
+	if config.BuiltInApps != nil {
+		manifest, err := os.Open(os.Getenv("SUBSOIL_BUILTIN_APPS_FILE"))
+		if err != nil {
+			return nil, fmt.Errorf("open built-in app manifest: %w", err)
+		}
+		defer manifest.Close()
+		config.Applications, _, err = config.BuiltInApps.applications(manifest, config.ClientID)
+		if err != nil {
+			return nil, fmt.Errorf("load built-in app manifest: %w", err)
+		}
+	}
+	for _, origin := range config.RegistryOrigins {
+		if !exactOrigin(origin) {
+			return nil, errors.New("configure exact registry browser origins")
+		}
+	}
+
 	ids := make(map[string]bool)
 	clients := map[string]bool{config.ClientID: true}
 	for _, app := range config.Applications {
@@ -132,6 +156,7 @@ func newService(config configuration) (*service, error) {
 		config:       config,
 		upstream:     upstream.Scheme + "://" + upstream.Host,
 		issuerOrigin: issuer.Scheme + "://" + issuer.Host,
+		appDiscovery: appManifestClient(dialPublicApp),
 		client: &http.Client{
 			Timeout: 30 * time.Second,
 			CheckRedirect: func(*http.Request, []*http.Request) error {
@@ -139,6 +164,15 @@ func newService(config configuration) (*service, error) {
 			},
 		},
 	}
+	if address := os.Getenv("SUBSOIL_DEVELOPMENT_APP_DISCOVERY"); address != "" {
+		u, err := originURL(address, true)
+		if err != nil || address != u.Scheme+"://"+u.Host {
+			return nil, errors.New("configure an exact development app origin")
+		}
+		s.developmentDiscovery = address
+		s.localDiscovery = appManifestClient(nil)
+	}
+
 	if file := os.Getenv("SUBSOIL_REGISTRAR_FILE"); file != "" {
 		s.identity, err = loadIdentity(file, s.client, config)
 		if err != nil {
@@ -150,6 +184,10 @@ func newService(config configuration) (*service, error) {
 		if err != nil {
 			return nil, fmt.Errorf("configure CDE: %w", err)
 		}
+	}
+	s.approvals, err = loadApprovals(config, os.Getenv("SUBSOIL_APPROVAL_FILE"))
+	if err != nil {
+		return nil, err
 	}
 	return s, nil
 }
@@ -171,6 +209,8 @@ func (s *service) routes() http.Handler {
 	mux.HandleFunc("POST /workspace", s.workspace)
 	mux.HandleFunc("GET /workspaces/{workspace}/apps", s.registeredApps)
 	mux.HandleFunc("POST /workspaces/{workspace}/apps", s.registeredApps)
+	mux.HandleFunc("POST /workspaces/{workspace}/apps/discover", s.registeredApps)
+	mux.HandleFunc("POST /workspaces/{workspace}/apps/refresh", s.registeredApps)
 	mux.HandleFunc("DELETE /workspaces/{workspace}/apps/{app}", s.registeredApps)
 	mux.HandleFunc("GET /files/_catalog", s.catalog)
 	mux.HandleFunc("GET /files/{path...}", s.file)

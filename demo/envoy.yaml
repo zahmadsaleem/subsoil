@@ -8,36 +8,91 @@ static_resources:
               typed_config:
                 "@type": type.googleapis.com/envoy.extensions.filters.network.http_connection_manager.v3.HttpConnectionManager
                 stat_prefix: registry
+                normalize_path: true
+                merge_slashes: true
+                path_with_escaped_slashes_action: REJECT_REQUEST
                 route_config:
                   name: registry
                   virtual_hosts:
                     - name: zot
                       domains: ["*"]
-                      typed_per_filter_config:
-                        envoy.filters.http.cors:
-                          "@type": type.googleapis.com/envoy.extensions.filters.http.cors.v3.CorsPolicy
-                          allow_origin_string_match:
-                            - exact: http://localhost:5080
-                            - exact: http://localhost:5173
-                            - exact: https://apps.subsoil.dev
-                          allow_methods: GET,HEAD,POST,PUT,PATCH,DELETE,OPTIONS
-                          allow_headers: authorization,content-type,accept,content-range,range,if-match,if-none-match
-                          expose_headers: WWW-Authenticate,Location,Link,Docker-Content-Digest,Docker-Upload-UUID,Range,Content-Range,OCI-Subject
-                          forward_not_matching_preflights: false
+                      response_headers_to_add:
+                        - header: {key: vary, value: Origin}
+                          append_action: APPEND_IF_EXISTS_OR_ADD
                       routes:
+                        - match:
+                            safe_regex: {regex: "/v2/.+/manifests/[^/]+"}
+                            headers: [{name: ":method", string_match: {exact: PUT}}]
+                          route: &zot_route {cluster: zot, timeout: 120s}
                         - match: {prefix: /}
-                          route: {cluster: zot, timeout: 120s}
-                          response_headers_to_remove:
-                            - access-control-allow-origin
-                            - access-control-allow-methods
-                            - access-control-allow-headers
-                          response_headers_to_add:
-                            - header: {key: vary, value: Origin}
-                              append_action: APPEND_IF_EXISTS_OR_ADD
+                          route: *zot_route
+                          typed_per_filter_config:
+                            envoy.filters.http.ext_authz:
+                              "@type": type.googleapis.com/envoy.extensions.filters.http.ext_authz.v3.ExtAuthzPerRoute
+                              disabled: true
                 http_filters:
-                  - name: envoy.filters.http.cors
+                  - name: envoy.filters.http.local_ratelimit
                     typed_config:
-                      "@type": type.googleapis.com/envoy.extensions.filters.http.cors.v3.Cors
+                      "@type": type.googleapis.com/envoy.extensions.filters.http.local_ratelimit.v3.LocalRateLimit
+                      stat_prefix: registry_requests
+                      token_bucket: {max_tokens: 120, tokens_per_fill: 120, fill_interval: 1s}
+                      filter_enabled: {default_value: {numerator: 100, denominator: HUNDRED}}
+                      filter_enforced: {default_value: {numerator: 100, denominator: HUNDRED}}
+                  - name: envoy.filters.http.lua
+                    typed_config:
+                      "@type": type.googleapis.com/envoy.extensions.filters.http.lua.v3.Lua
+                      default_source_code:
+                        inline_string: |
+                          local cors_methods = "GET,HEAD,POST,PUT,PATCH,DELETE,OPTIONS"
+                          local cors_headers = "authorization,content-type,accept,content-range,range,if-match,if-none-match"
+                          local expose_headers = "WWW-Authenticate,Location,Link,Docker-Content-Digest,Docker-Upload-UUID,Range,Content-Range,OCI-Subject"
+
+                          function envoy_on_request(handle)
+                            local headers = handle:headers()
+                            local origin = headers:get("origin")
+                            if origin == nil then
+                              return
+                            end
+                            local preflight = headers:get(":method") == "OPTIONS" and headers:get("access-control-request-method")
+                            local decision = handle:httpCall("manifest_authz", {
+                              [":method"] = "GET",
+                              [":path"] = "/registry-origin",
+                              [":authority"] = "subsoil",
+                              ["origin"] = origin
+                            }, "", 2000)
+                            if decision[":status"] ~= "204" then
+                              local status = decision[":status"] == "403" and "403" or "503"
+                              handle:respond({[":status"] = status}, "")
+                              return
+                            end
+                            if preflight then
+                              handle:respond({
+                                [":status"] = "204",
+                                ["access-control-allow-origin"] = origin,
+                                ["access-control-allow-methods"] = cors_methods,
+                                ["access-control-allow-headers"] = cors_headers,
+                                ["vary"] = "Origin, Access-Control-Request-Method, Access-Control-Request-Headers"
+                              }, "")
+                              return
+                            end
+                            handle:streamInfo():dynamicMetadata():set("subsoil.cors", "origin", origin)
+                          end
+
+                          function envoy_on_response(handle)
+                            local cors = handle:streamInfo():dynamicMetadata():get("subsoil.cors")
+                            if cors then
+                              handle:headers():remove("access-control-allow-credentials")
+                              handle:headers():replace("access-control-allow-origin", cors.origin)
+                              handle:headers():replace("access-control-expose-headers", expose_headers)
+                            end
+                          end
+                  - name: envoy.filters.http.header_mutation
+                    typed_config:
+                      "@type": type.googleapis.com/envoy.extensions.filters.http.header_mutation.v3.HeaderMutation
+                      mutations:
+                        request_mutations:
+                          - remove: x-subsoil-verified-client
+                          - remove: x-subsoil-verified-subject
                   - name: envoy.filters.http.jwt_authn
                     typed_config:
                       "@type": type.googleapis.com/envoy.extensions.filters.http.jwt_authn.v3.JwtAuthentication
@@ -46,6 +101,9 @@ static_resources:
                           issuer: http://localhost:8080/realms/subsoil
                           audiences: [zot]
                           forward: true
+                          claim_to_headers:
+                            - {claim_name: azp, header_name: x-subsoil-verified-client}
+                            - {claim_name: sub, header_name: x-subsoil-verified-subject}
                           local_jwks:
                             filename: /config/jwks.json
                       rules:
@@ -55,13 +113,20 @@ static_resources:
                               requirements:
                                 - provider_name: keycloak
                                 - allow_missing: {}
-                  - name: envoy.filters.http.local_ratelimit
+                  - name: envoy.filters.http.ext_authz
                     typed_config:
-                      "@type": type.googleapis.com/envoy.extensions.filters.http.local_ratelimit.v3.LocalRateLimit
-                      stat_prefix: registry_requests
-                      token_bucket: {max_tokens: 120, tokens_per_fill: 120, fill_interval: 1s}
-                      filter_enabled: {default_value: {numerator: 100, denominator: HUNDRED}}
-                      filter_enforced: {default_value: {numerator: 100, denominator: HUNDRED}}
+                      "@type": type.googleapis.com/envoy.extensions.filters.http.ext_authz.v3.ExtAuthz
+                      http_service:
+                        server_uri: {uri: "http://subsoil:5002", cluster: manifest_authz, timeout: 2s}
+                      allowed_headers:
+                        patterns:
+                          - exact: x-subsoil-verified-client
+                          - exact: x-subsoil-verified-subject
+                      failure_mode_allow: false
+                      status_on_error: {code: ServiceUnavailable}
+                      with_request_body:
+                        max_request_bytes: 4194304
+                        allow_partial_message: false
                   - name: envoy.filters.http.buffer
                     typed_config:
                       "@type": type.googleapis.com/envoy.extensions.filters.http.buffer.v3.Buffer
@@ -76,3 +141,9 @@ static_resources:
       load_assignment:
         cluster_name: zot
         endpoints: [{lb_endpoints: [{endpoint: {address: {socket_address: {address: zot, port_value: 5000}}}}]}]
+    - name: manifest_authz
+      type: STRICT_DNS
+      connect_timeout: 2s
+      load_assignment:
+        cluster_name: manifest_authz
+        endpoints: [{lb_endpoints: [{endpoint: {address: {socket_address: {address: subsoil, port_value: 5002}}}}]}]

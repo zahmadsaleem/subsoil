@@ -76,11 +76,13 @@ func (c *cde) routes(mux *http.ServeMux) {
 	mux.HandleFunc("GET "+cdeProjectPath, c.web(c.files))
 	mux.HandleFunc("GET "+cdeProjectPath+"/download", c.web(c.download))
 	mux.HandleFunc("GET "+cdeProjectPath+"/open", c.web(c.openApp))
+	mux.HandleFunc("POST "+cdeProjectPath+"/approve", c.web(c.approveVersion))
 	mux.HandleFunc("GET "+cdeWorkspacePath, c.web(c.files))
 	mux.HandleFunc("POST "+cdeWorkspacePath+"/setup", c.web(c.setupWorkspace))
 	mux.HandleFunc("POST "+cdeWorkspacePath+"/sample-package", c.web(c.addSamplePackage))
 	mux.HandleFunc("GET "+cdeWorkspacePath+"/download", c.web(c.download))
 	mux.HandleFunc("GET "+cdeWorkspacePath+"/open", c.web(c.openApp))
+	mux.HandleFunc("POST "+cdeWorkspacePath+"/approve", c.web(c.approveVersion))
 	mux.HandleFunc("GET "+cdeAppsPath, c.web(c.apps))
 	mux.HandleFunc("POST "+cdeAppsPath, c.web(c.apps))
 	mux.HandleFunc("POST "+cdeAppsPath+"/{app}/remove", c.web(c.apps))
@@ -124,6 +126,8 @@ type cdePage struct {
 	Files                                           []cdeFile
 	AppSettings                                     *cdeAppSettings
 	Connect                                         *cdeConnect
+	VersionStatus                                   *cdeVersionStatus
+	Approvals                                       []cdeApproval
 }
 
 type cdeRelease struct {
@@ -151,9 +155,12 @@ type cdeLayer struct {
 }
 
 type releaseManifest struct {
-	ArtifactType string            `json:"artifactType"`
-	Layers       []cdeLayer        `json:"layers"`
-	Annotations  map[string]string `json:"annotations"`
+	SchemaVersion int               `json:"schemaVersion"`
+	MediaType     string            `json:"mediaType"`
+	ArtifactType  string            `json:"artifactType"`
+	Layers        []cdeLayer        `json:"layers"`
+	Annotations   map[string]string `json:"annotations"`
+	byteSize      int64
 }
 
 func cdeVersionURL(route, version string) string {
@@ -285,7 +292,7 @@ func (c *cde) files(w http.ResponseWriter, r *http.Request) {
 	page.Query = strings.TrimSpace(r.URL.Query().Get("q"))
 	ref := r.URL.Query().Get("version")
 	for _, tag := range slices.Compact(tags) {
-		if !tagPattern.MatchString(tag) {
+		if !tagPattern.MatchString(tag) || strings.HasPrefix(tag, approvalTagPrefix) {
 			continue
 		}
 		if samplePackageTag(tag) {
@@ -340,6 +347,7 @@ func (c *cde) selectedVersion(r *http.Request, token, repo, ref string, page *cd
 	page.PackageSelected = manifest.ArtifactType == workPackageType
 	page.Fingerprint = fingerprint
 	page.ShareURL = c.origin + release.URL
+	page.VersionStatus, page.Approvals = c.releaseApprovals(r.Context(), token, repo, fingerprint, manifest)
 	apps, failure := c.s.availableApps(r.Context(), token, repo)
 	page.AppsUnavailable = failure != nil
 	page.PackageActions = cdeAppActions(page.Path, fingerprint, apps, manifest, nil)
