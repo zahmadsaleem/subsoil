@@ -1,0 +1,45 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://subsoil.dev/schemas/artifact-catalog/v1/information-decision-v1.schema.json",
+  "title": "Subsoil Information Decision v1 predicate",
+  "description": "Predicate for https://subsoil.dev/predicates/information-decision/v1 in a signed in-toto Statement.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["project", "registry", "repository", "gate", "purpose", "decision", "actor", "decidedAt", "policy"],
+  "properties": {
+    "project": { "$ref": "common-v1.schema.json#/$defs/text" },
+    "registry": { "$ref": "common-v1.schema.json#/$defs/registry" },
+    "repository": { "$ref": "common-v1.schema.json#/$defs/repository" },
+    "gate": { "$ref": "common-v1.schema.json#/$defs/text" },
+    "purpose": { "$ref": "common-v1.schema.json#/$defs/text" },
+    "decision": { "enum": ["approved", "rejected"] },
+    "actor": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["issuer", "subject", "role"],
+      "properties": {
+        "issuer": { "type": "string", "format": "uri", "pattern": "^https?://" },
+        "subject": { "$ref": "common-v1.schema.json#/$defs/text" },
+        "role": { "$ref": "common-v1.schema.json#/$defs/text" },
+        "displayName": { "$ref": "common-v1.schema.json#/$defs/text" }
+      }
+    },
+    "decidedAt": { "$ref": "common-v1.schema.json#/$defs/timestamp" },
+    "policy": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "version"],
+      "properties": {
+        "id": { "$ref": "common-v1.schema.json#/$defs/text" },
+        "version": { "$ref": "common-v1.schema.json#/$defs/text" }
+      }
+    },
+    "evidence": {
+      "type": "array",
+      "minItems": 1,
+      "uniqueItems": true,
+      "items": { "$ref": "common-v1.schema.json#/$defs/manifestReference" }
+    },
+    "supersedes": { "$ref": "common-v1.schema.json#/$defs/manifestReference" }
+  }
+}

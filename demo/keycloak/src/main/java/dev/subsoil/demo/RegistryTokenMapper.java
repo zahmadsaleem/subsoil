@@ -86,6 +86,20 @@ public final class RegistryTokenMapper extends AbstractOIDCProtocolMapper implem
             granted.add("registry:catalog:read");
         }
         token.getOtherClaims().put("access", access);
+        List<String> reviewRoles = new ArrayList<>();
+        for (String name : mapping.getConfig().getOrDefault("reviewRoles", "").split(",")) {
+            if (name.isBlank()) continue;
+            RoleModel role = session.getContext().getRealm().getRole(name);
+            if (role != null && user.getUser().hasRole(role)) reviewRoles.add(name);
+        }
+        if (!reviewRoles.isEmpty()) {
+            token.getOtherClaims().put("subsoil_review_roles", reviewRoles);
+            var reviewer = user.getUser();
+            String first = reviewer.getFirstName() == null ? "" : reviewer.getFirstName();
+            String last = reviewer.getLastName() == null ? "" : reviewer.getLastName();
+            String name = (first + " " + last).trim();
+            if (!name.isEmpty()) token.getOtherClaims().put("subsoil_reviewer_name", name);
+        }
         token.addAudience(mapping.getConfig().getOrDefault("service", "zot"));
         if (workspaceAllowed && workspaceBrowser) {
             token.addAudience("subsoil-registrar");

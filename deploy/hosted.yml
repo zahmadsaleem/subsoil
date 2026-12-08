@@ -135,7 +135,23 @@
             argv: "{{ subsoil_compose + ['pull', '--policy', 'always'] }}"
             chdir: "{{ subsoil_deploy_dir }}"
 
+        - name: Verify the app host's discovery document
+          ansible.builtin.command:
+            argv: "{{ subsoil_compose + ['run', '--rm', '--no-deps', '-T', 'subsoil', 'discover-apps', '--config', '/etc/subsoil/config.json'] }}"
+            chdir: "{{ subsoil_deploy_dir }}"
+          register: subsoil_app_manifest
+          changed_when: false
+
+        - name: Store the verified app manifest
+          become: false
+          ansible.builtin.copy:
+            content: "{{ subsoil_app_manifest.stdout }}\n"
+            dest: "{{ subsoil_deploy_dir }}/build/hosted/app-discovery.json"
+            mode: "0644"
+
         - name: Start the hosted Compose stack
+          environment:
+            SUBSOIL_BUILTIN_APPS_REVISION: "{{ subsoil_app_manifest.stdout | hash('sha256') }}"
           ansible.builtin.command:
             argv: "{{ subsoil_compose + ['up', '--no-build', '--pull', 'never', '-d'] }}"
             chdir: "{{ subsoil_deploy_dir }}"
@@ -175,7 +191,7 @@
         - url: "https://{{ subsoil_auth_host }}/.well-known/oauth-authorization-server/realms/subsoil"
           status: 200
           headers:
-            Origin: http://localhost:5173
+            Origin: "https://{{ subsoil_files_host }}"
         - url: "https://{{ subsoil_registry_host }}/v2/"
           status: 401
       loop_control:

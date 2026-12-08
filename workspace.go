@@ -12,7 +12,6 @@ import (
 	"net/url"
 	"slices"
 	"strings"
-	"unicode"
 )
 
 const workspaceAppLimit = 8
@@ -28,6 +27,9 @@ type fileCapability struct {
 }
 
 type appRegistration struct {
+	Domain       string           `json:"domain"`
+	AppID        string           `json:"app_id"`
+	Origin       string           `json:"origin"`
 	Name         string           `json:"name"`
 	RedirectURIs []string         `json:"redirect_uris"`
 	LaunchURL    string           `json:"launch_url,omitempty"`
@@ -42,6 +44,7 @@ type registeredApp struct {
 	Issuer    string `json:"issuer"`
 	Registry  string `json:"registry"`
 	Workspace string `json:"repository"`
+	Enabled   bool   `json:"enabled"`
 }
 
 type keycloakApp struct {
@@ -55,28 +58,18 @@ func workspaceRepository(owner string) string {
 	return "workspaces/" + owner + "/scratch"
 }
 
-func (a appRegistration) validate() error {
-	if a.Name == "" || len(a.Name) > 80 || strings.ContainsFunc(a.Name, unicode.IsControl) {
-		return errors.New("Enter an app name up to 80 characters")
-	}
-	if len(a.RedirectURIs) == 0 || len(a.RedirectURIs) > 4 {
-		return errors.New("Enter between one and four callback URLs")
-	}
-	for _, address := range a.RedirectURIs {
-		if !localAppURL(address) {
-			return errors.New("Use exact callback URLs on " + developerOrigin)
-		}
-	}
-	if a.LaunchURL != "" && !localAppURL(a.LaunchURL) {
-		return errors.New("Use an Open with address on " + developerOrigin)
-	}
-	return validateHandles(a.Handles, a.FileHandles)
+type appSelection struct {
+	Domain string `json:"domain"`
+	AppID  string `json:"app_id,omitempty"`
 }
 
-func localAppURL(address string) bool {
-	u, err := originURL(address, false)
-	return err == nil && u.Scheme+"://"+u.Host == developerOrigin &&
-		strings.HasPrefix(u.Path, "/") && !strings.ContainsAny(u.Path, "*\\")
+type appChoice struct {
+	ID   string `json:"id"`
+	Name string `json:"name"`
+}
+
+func (a appRegistration) application(id string) application {
+	return application{ID: id, Name: a.Name, LaunchURL: a.LaunchURL, Handles: a.Handles, FileHandles: a.FileHandles}
 }
 
 func validateHandles(handles []capability, files []fileCapability) error {
@@ -96,11 +89,18 @@ func validateHandles(handles []capability, files []fileCapability) error {
 	return nil
 }
 
-func validateCapability(value string, intents []string) error {
+func validateMediaType(value string) error {
 	mediaType, params, err := mime.ParseMediaType(value)
 	if err != nil || len(params) != 0 || mediaType != value ||
 		strings.Count(mediaType, "/") != 1 || strings.Contains(mediaType, "*") || len(mediaType) > 128 {
 		return errors.New("Enter an exact media type such as application/pdf")
+	}
+	return nil
+}
+
+func validateCapability(value string, intents []string) error {
+	if err := validateMediaType(value); err != nil {
+		return err
 	}
 	if len(intents) == 0 || len(intents) > 2 {
 		return errors.New("Choose View, Edit, or both")
@@ -145,17 +145,37 @@ func (s *service) registeredApps(w http.ResponseWriter, r *http.Request) {
 	}
 
 	if r.Method == http.MethodPost {
-		var app appRegistration
-		if decodeJSON(http.MaxBytesReader(w, r.Body, 16<<10), &app) != nil {
-			writeJSON(w, http.StatusBadRequest, badRequest("Enter valid app details"))
+		var selection appSelection
+		if decodeJSON(http.MaxBytesReader(w, r.Body, 4096), &selection) != nil {
+			writeJSON(w, http.StatusBadRequest, badRequest("Enter an app domain"))
 			return
 		}
-		registered, failure := s.createWorkspaceApp(r.Context(), owner, app)
-		if failure != nil {
-			writeJSON(w, failure.status, failure)
-			return
+		switch r.Pattern {
+		case "POST /workspaces/{workspace}/apps/discover":
+			apps, failure := s.discoverApps(r.Context(), selection.Domain)
+			if failure != nil {
+				writeJSON(w, failure.status, failure)
+				return
+			}
+			choices := make([]appChoice, 0, len(apps))
+			for _, app := range apps {
+				choices = append(choices, appChoice{app.AppID, app.Name})
+			}
+			writeJSON(w, http.StatusOK, choices)
+		case "POST /workspaces/{workspace}/apps/refresh":
+			if failure := s.refreshWorkspaceApps(r.Context(), owner, selection.Domain); failure != nil {
+				writeJSON(w, failure.status, failure)
+				return
+			}
+			w.WriteHeader(http.StatusNoContent)
+		default:
+			registered, failure := s.createWorkspaceApp(r.Context(), owner, selection)
+			if failure != nil {
+				writeJSON(w, failure.status, failure)
+				return
+			}
+			writeJSON(w, http.StatusCreated, registered)
 		}
-		writeJSON(w, http.StatusCreated, registered)
 		return
 	}
 
@@ -199,6 +219,8 @@ func (s *service) listWorkspaceApps(ctx context.Context, owner string) ([]regist
 }
 
 func (s *service) removeWorkspaceApp(ctx context.Context, owner, appID string) *apiError {
+	s.identity.create.Lock()
+	defer s.identity.create.Unlock()
 	admin, err := s.identity.adminToken(ctx)
 	if err != nil {
 		return workspaceFailure(err)
@@ -220,12 +242,12 @@ func (s *service) removeWorkspaceApp(ctx context.Context, owner, appID string) *
 
 func (s *service) copyableApp(owner string, entry keycloakApp) (registeredApp, bool) {
 	var registration appRegistration
-	if !entry.Enabled || json.Unmarshal([]byte(entry.Attributes["subsoil.app"]), &registration) != nil ||
-		registration.validate() != nil {
+	if json.Unmarshal([]byte(entry.Attributes["subsoil.app"]), &registration) != nil ||
+		registration.Domain == "" || registration.AppID == "" || len(registration.RedirectURIs) == 0 {
 		return registeredApp{}, false
 	}
 	return registeredApp{registration, entry.ClientID, entry.ClientID, s.config.AuthorizationServer,
-		s.config.Registry, workspaceRepository(owner)}, true
+		s.config.Registry, workspaceRepository(owner), entry.Enabled}, true
 }
 
 func (i *identity) appScopes(ctx context.Context, admin, repository string) ([]string, error) {
@@ -252,17 +274,28 @@ func (i *identity) appScopes(ctx context.Context, admin, repository string) ([]s
 	return scopes, nil
 }
 
-func (s *service) createWorkspaceApp(ctx context.Context, owner string, registration appRegistration) (registeredApp, *apiError) {
-	registration.Name = strings.TrimSpace(registration.Name)
-	if err := registration.validate(); err != nil {
-		return registeredApp{}, badRequest(err.Error())
-	}
-	if registration.Handles == nil {
-		registration.Handles = []capability{}
+func (s *service) createWorkspaceApp(ctx context.Context, owner string, selection appSelection) (registeredApp, *apiError) {
+	if !firstPartyID.MatchString(selection.AppID) {
+		return registeredApp{}, badRequest("Choose an app from this domain")
 	}
 	i := s.identity
 	i.create.Lock()
 	defer i.create.Unlock()
+	published, failure := s.discoverApps(ctx, selection.Domain)
+	if failure != nil {
+		return registeredApp{}, failure
+	}
+	var registration appRegistration
+	for _, app := range published {
+		if app.AppID == selection.AppID {
+			registration = app
+			break
+		}
+	}
+	if registration.AppID == "" {
+		return registeredApp{}, badRequest("This domain no longer lists that app. Find apps again.")
+	}
+
 	admin, err := i.adminToken(ctx)
 	if err != nil {
 		return registeredApp{}, workspaceFailure(err)
@@ -271,34 +304,43 @@ func (s *service) createWorkspaceApp(ctx context.Context, owner string, registra
 	if err != nil {
 		return registeredApp{}, workspaceFailure(err)
 	}
-	nameDigest := sha256.Sum256([]byte(strings.ToLower(registration.Name)))
-	clientID := fmt.Sprintf("subsoil-ws-%s-%x", owner, nameDigest[:8])
+	appDigest := sha256.Sum256([]byte(registration.Domain + "/" + registration.AppID))
+	clientID := fmt.Sprintf("subsoil-ws-%s-%s-%x", owner, appOriginKey(registration.Origin)[:16], appDigest[:8])
+	registeredCount := 0
 	for _, entry := range apps {
+		if _, ok := s.copyableApp(owner, entry); ok {
+			registeredCount++
+		}
 		if entry.ClientID == clientID {
-			return registeredApp{}, &apiError{http.StatusConflict, "INVALID_REQUEST", "An app with this name is already registered"}
+			if entry.Enabled {
+				return registeredApp{}, &apiError{http.StatusConflict, "INVALID_REQUEST", "This app is already enabled"}
+			}
+			updated, err := i.updateWorkspaceApp(ctx, admin, entry, &registration)
+			if err != nil {
+				return registeredApp{}, workspaceFailure(err)
+			}
+			result, _ := s.copyableApp(owner, updated)
+			return result, nil
 		}
 	}
-	if len(apps) >= workspaceAppLimit {
-		return registeredApp{}, &apiError{http.StatusConflict, "INVALID_REQUEST", "Remove an app before registering another"}
+	if registeredCount >= workspaceAppLimit {
+		return registeredApp{}, &apiError{http.StatusConflict, "INVALID_REQUEST", "Remove an app before enabling another"}
 	}
-	metadata, err := json.Marshal(registration)
-	if err != nil || len(metadata) > 3500 {
-		return registeredApp{}, badRequest("Shorten the app registration details")
+	attributes, err := workspaceAppAttributes(owner, registration)
+	if err != nil {
+		return registeredApp{}, badRequest(err.Error())
 	}
 	repository := workspaceRepository(owner)
 	scopes, err := i.appScopes(ctx, admin, repository)
 	if err != nil {
 		return registeredApp{}, workspaceFailure(err)
 	}
-	app := keycloakApp{ClientID: clientID, Enabled: true, Attributes: map[string]string{
-		"subsoil.workspace": owner, "subsoil.app": string(metadata),
-		"pkce.code.challenge.method": "S256",
-	}}
+	app := keycloakApp{ClientID: clientID, Enabled: true, Attributes: attributes}
 	err = i.adminRequest(ctx, admin, http.MethodPost, "/clients", map[string]any{
 		"clientId": app.ClientID, "name": registration.Name, "protocol": "openid-connect",
 		"enabled": true, "publicClient": true, "standardFlowEnabled": true, "consentRequired": true,
 		"directAccessGrantsEnabled": false, "implicitFlowEnabled": false, "serviceAccountsEnabled": false,
-		"fullScopeAllowed": false, "redirectUris": registration.RedirectURIs, "webOrigins": []string{developerOrigin},
+		"fullScopeAllowed": false, "redirectUris": registration.RedirectURIs, "webOrigins": []string{registration.Origin},
 		"defaultClientScopes": []string{}, "optionalClientScopes": scopes,
 		"attributes": app.Attributes,
 		"protocolMappers": []map[string]any{
@@ -313,13 +355,82 @@ func (s *service) createWorkspaceApp(ctx context.Context, owner string, registra
 		},
 	}, nil)
 	if errors.Is(err, errIdentityConflict) {
-		return registeredApp{}, &apiError{http.StatusConflict, "INVALID_REQUEST", "An app with this name is already registered"}
+		return registeredApp{}, &apiError{http.StatusConflict, "INVALID_REQUEST", "This app is already enabled"}
 	}
 	if err != nil {
 		return registeredApp{}, workspaceFailure(err)
 	}
 	copyable, _ := s.copyableApp(owner, app)
 	return copyable, nil
+}
+
+func appOriginKey(origin string) string {
+	return fmt.Sprintf("%x", sha256.Sum256([]byte(origin)))
+}
+
+func workspaceAppAttributes(owner string, registration appRegistration) (map[string]string, error) {
+	metadata, err := json.Marshal(registration)
+	if err != nil || len(metadata) > 3500 {
+		return nil, errors.New("The domain's app entry is too large. Ask the publisher to shorten it.")
+	}
+	return map[string]string{
+		"subsoil.workspace": owner, "subsoil.app": string(metadata),
+		"subsoil.origin": appOriginKey(registration.Origin), "pkce.code.challenge.method": "S256",
+	}, nil
+}
+
+func (i *identity) updateWorkspaceApp(ctx context.Context, admin string, app keycloakApp, update *appRegistration) (keycloakApp, error) {
+	app.Enabled = update != nil
+	body := map[string]any{"enabled": app.Enabled}
+	if update != nil {
+		attributes, err := workspaceAppAttributes(app.Attributes["subsoil.workspace"], *update)
+		if err != nil {
+			return keycloakApp{}, err
+		}
+		app.Attributes = attributes
+		body["name"], body["redirectUris"], body["webOrigins"] = update.Name, update.RedirectURIs, []string{update.Origin}
+	} else {
+		delete(app.Attributes, "subsoil.origin")
+	}
+	body["attributes"] = app.Attributes
+	err := i.adminRequest(ctx, admin, http.MethodPut, "/clients/"+url.PathEscape(app.ID), body, nil)
+	return app, err
+}
+
+func (s *service) refreshWorkspaceApps(ctx context.Context, owner, domain string) *apiError {
+	i := s.identity
+	i.create.Lock()
+	defer i.create.Unlock()
+	published, failure := s.discoverApps(ctx, domain)
+	if failure != nil {
+		return failure
+	}
+	domain = strings.ToLower(strings.TrimSpace(domain))
+	updates := make(map[string]*appRegistration, len(published))
+	for _, app := range published {
+		if _, err := workspaceAppAttributes(owner, app); err != nil {
+			return badRequest(err.Error())
+		}
+		updates[app.AppID] = &app
+	}
+	admin, err := i.adminToken(ctx)
+	if err != nil {
+		return workspaceFailure(err)
+	}
+	apps, err := i.workspaceApps(ctx, owner, admin)
+	if err != nil {
+		return workspaceFailure(err)
+	}
+	for _, entry := range apps {
+		app, ok := s.copyableApp(owner, entry)
+		if !ok || !app.Enabled || app.Domain != domain {
+			continue
+		}
+		if _, err := i.updateWorkspaceApp(ctx, admin, entry, updates[app.AppID]); err != nil {
+			return workspaceFailure(err)
+		}
+	}
+	return nil
 }
 
 func (s *service) workspace(w http.ResponseWriter, r *http.Request) {
@@ -345,7 +456,11 @@ func (s *service) workspace(w http.ResponseWriter, r *http.Request) {
 		s.workspaceError(w, err)
 		return
 	}
-	writeJSON(w, http.StatusOK, map[string]string{"id": owner, "repository": repository, "developer_origin": developerOrigin})
+	settings := map[string]string{"id": owner, "repository": repository}
+	if s.developmentDiscovery != "" {
+		settings["developer_domain"] = "localhost:5173"
+	}
+	writeJSON(w, http.StatusOK, settings)
 }
 
 func (s *service) workspaceError(w http.ResponseWriter, err error) {

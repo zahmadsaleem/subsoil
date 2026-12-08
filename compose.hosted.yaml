@@ -54,6 +54,7 @@ services:
     environment:
       KC_ADMIN_PASSWORD: ${KC_ADMIN_PASSWORD:?Run deploy/configure.py first}
       SUBSOIL_RELEASE: ${SUBSOIL_IMAGE_TAG:?Set SUBSOIL_IMAGE_TAG to a published commit SHA}
+      SUBSOIL_BUILTIN_APPS_REVISION: ${SUBSOIL_BUILTIN_APPS_REVISION:-}
     volumes:
       - ./demo:/demo:ro
       - ./build/hosted:/settings:ro
@@ -74,6 +75,7 @@ services:
   zot:
     image: ghcr.io/project-zot/zot:v2.1.23
     command: ["serve", "/config/zot.json"]
+    networks: [registry-storage]
     volumes:
       - zot-config:/config:ro
       - zot-data:/var/lib/zot
@@ -83,22 +85,32 @@ services:
   registry:
     image: envoyproxy/envoy:v1.40.2
     command: ["envoy", "-c", "/etc/envoy/envoy.yaml", "--log-level", "warn"]
+    networks: [default, registry-storage]
     volumes:
       - envoy-config:/etc/envoy:ro
       - zot-config:/config:ro
     depends_on:
       zot: {condition: service_started}
+      subsoil: {condition: service_started}
       zot-init: {condition: service_completed_successfully, restart: true}
     restart: unless-stopped
   subsoil:
     image: ghcr.io/zahmadsaleem/subsoil:${SUBSOIL_IMAGE_TAG:?Set SUBSOIL_IMAGE_TAG to a published commit SHA}
+    command: ["serve", "--config", "/etc/subsoil/config.json", "--listen", "0.0.0.0:5000", "--registry-authz-listen", "0.0.0.0:5002"]
     environment:
       SUBSOIL_REGISTRAR_FILE: /identity/registrar.json
+      SUBSOIL_APPROVAL_FILE: /identity/approval.json
+      SUBSOIL_BUILTIN_APPS_FILE: /etc/subsoil/app-discovery.json
+      SUBSOIL_BUILTIN_APPS_REVISION: ${SUBSOIL_BUILTIN_APPS_REVISION:-}
     volumes:
       - ./build/hosted/subsoil.json:/etc/subsoil/config.json:ro
+      - type: bind
+        source: ./build/hosted/app-discovery.json
+        target: /etc/subsoil/app-discovery.json
+        read_only: true
+        bind: {create_host_path: false}
       - identity:/identity:ro
     depends_on:
-      registry: {condition: service_started}
       identity-init: {condition: service_completed_successfully}
     restart: unless-stopped
   seed:
@@ -109,7 +121,7 @@ services:
       SEED_SECRET: ${SEED_SECRET:?Run deploy/configure.py first}
     volumes:
       - ./demo:/demo:ro
-    depends_on: [registry]
+    depends_on: [registry, subsoil]
 volumes:
   identity:
   envoy-config:
@@ -118,3 +130,6 @@ volumes:
   postgres-data:
   zot-config:
   zot-data:
+networks:
+  registry-storage:
+    internal: true

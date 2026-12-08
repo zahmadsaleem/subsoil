@@ -9,9 +9,9 @@ const files = 'http://localhost:5080';
 const issuer = 'http://localhost:8080/realms/subsoil';
 const registry = 'http://localhost:5001';
 const editor = 'http://localhost:5173/';
-const password = 'Demo-pass-238!example';
+const appDomain = new URL(editor).host;
 const notes = 'application/vnd.subsoil.demo.notes.v1';
-const review = 'application/vnd.subsoil.demo.review.v1+json';
+const password = 'Demo-pass-238!example';
 const workPackage = 'application/vnd.subsoil.demo.work-package.v1';
 
 async function verifyEmail(page, email) {
@@ -112,12 +112,21 @@ async function http(origin, path, token, method = 'GET', body, headers = {}) {
   });
 }
 
-async function register(account, name, callback, handles) {
+async function register(account, appId) {
   const reply = await http(files, '/workspaces/' + account.id + '/apps', account.token, 'POST',
-    JSON.stringify({ name, redirect_uris: [callback], launch_url: callback, handles }),
+    JSON.stringify({ domain: appDomain, app_id: appId }),
     { 'Content-Type': 'application/json' });
   assert.equal(reply.status, 201, await reply.clone().text());
   return reply.json();
+}
+
+async function preflightForEditor() {
+  return fetch(registry + '/v2/', {
+    method: 'OPTIONS', headers: {
+      Origin: new URL(editor).origin, 'Access-Control-Request-Method': 'GET',
+      'Access-Control-Request-Headers': 'authorization',
+    },
+  });
 }
 
 async function open(app, workspace, type) {
@@ -161,6 +170,131 @@ async function authorize(account, app, callback, scope, expectedStatus = 200) {
     return token.json();
   } finally {
     await page.close();
+  }
+}
+
+async function checkVersionStatus(browser) {
+  const project = '/projects/riverside/files';
+  const approvalURL = files + project + '/approve';
+  const repository = '/v2/project/model';
+  const mediaType = 'application/vnd.oci.image.manifest.v1+json';
+  const approvalType = 'application/vnd.subsoil.information-decision.v1';
+  const contexts = await Promise.all([browser.newContext(), browser.newContext()]);
+  try {
+    const [writer, reader] = await Promise.all(contexts.map(context => context.newPage()));
+    for (const [page, name] of [[writer, 'writer'], [reader, 'reader']]) {
+      await page.goto(files + project);
+      await page.getByRole('link', { name: 'Sign in', exact: true }).click();
+      await page.locator('#username').fill(name);
+      await page.locator('#password').fill(name + '-demo-password');
+      await page.locator('#kc-login').click();
+      await page.getByRole('heading', { name: 'Project files', exact: true }).waitFor();
+    }
+    const configuration = await (await fetch(files + '/connect/fire-expert/configuration')).json();
+    const [callback] = configuration.redirect_uris;
+    await contexts[0].route(url => url.origin + url.pathname === callback,
+      route => route.fulfill({ body: 'Local OAuth callback test' }));
+    const { access_token: token } = await authorize({ context: contexts[0] }, configuration, callback,
+      'repository:project/model:pull repository:project/model:push');
+    const source = await (await http(registry, repository + '/manifests/issued', token)).json();
+    async function publish(artifactType) {
+      const tag = 'approval-test-' + randomUUID();
+      const raw = JSON.stringify({
+        ...source, artifactType, annotations: { 'org.opencontainers.image.title': tag },
+      });
+      const result = await http(registry, repository + '/manifests/' + tag, token, 'PUT', raw,
+        { 'Content-Type': mediaType });
+      assert.equal(result.status, 201, await result.text());
+      return { raw, digest: 'sha256:' + createHash('sha256').update(raw).digest('hex') };
+    }
+    const ineligible = await publish(notes);
+    const version = digest => files + project + '?' + new URLSearchParams({ version: digest });
+    await writer.goto(version(ineligible.digest));
+    assert.equal(await writer.getByRole('region', { name: 'Version status' }).count(), 0);
+
+    const issue = await publish(source.artifactType);
+    await Promise.all([writer.goto(version(issue.digest)), reader.goto(version(issue.digest))]);
+    const writerReview = writer.getByRole('region', { name: 'Version status' });
+    const status = writerReview.locator('summary');
+    const option = name => writerReview.getByRole('button', { name, exact: true });
+    const labels = ['WIP', 'Shared', 'Published', 'Archived'];
+    await status.filter({ hasText: /^WIP$/ }).waitFor();
+    assert.equal(await option('Shared').isVisible(), false);
+    const readerReview = reader.getByRole('region', { name: 'Version status' });
+    await readerReview.getByText('WIP', { exact: true }).waitFor();
+    assert.equal(await readerReview.locator('summary').count(), 0);
+    const csrf = await reader.locator('form[action="/sign-out"] input[name="csrf"]').getAttribute('value');
+    const denied = await reader.request.post(approvalURL, {
+      form: { csrf, version: issue.digest, gate: 'sharing-review' },
+    });
+    assert.equal(denied.status(), 403);
+
+    const reviewForm = {
+      csrf: await writerReview.locator('input[name="csrf"]').getAttribute('value'),
+      version: issue.digest, gate: 'sharing-review',
+    };
+    const tooEarly = await writer.request.post(approvalURL, {
+      form: { ...reviewForm, gate: 'publishing-review' },
+    });
+    assert.equal(tooEarly.status(), 409);
+    await status.click();
+    assert.deepEqual(await writerReview.getByRole('button').allTextContents(), labels);
+    assert.equal(await option('WIP').getAttribute('aria-current'), 'true');
+    assert.equal(await option('Published').isDisabled(), true);
+    await option('Shared').click();
+    await status.filter({ hasText: /^Shared$/ }).waitFor();
+    assert.equal(writer.url(), version(issue.digest));
+    await reader.reload();
+    await readerReview.getByText('Shared', { exact: true }).waitFor();
+    await readerReview.getByText('By Writer Demo', { exact: false }).waitFor();
+    const again = await writer.request.post(approvalURL, { form: reviewForm, maxRedirects: 0 });
+    assert.equal(again.status(), 303);
+
+    await status.click();
+    assert.equal(await option('WIP').isDisabled(), true);
+    await option('Published').click();
+    await status.filter({ hasText: /^Published$/ }).waitFor();
+    await status.click();
+    await option('Archived').click();
+    await writerReview.getByText('Archived', { exact: true }).waitFor();
+    assert.equal(await status.count(), 0);
+    await reader.reload();
+    await readerReview.getByText('Archived', { exact: true }).waitFor();
+    const indexResponse = await http(registry, repository + '/referrers/' + issue.digest +
+      '?' + new URLSearchParams({ artifactType: approvalType }), token);
+    assert.equal(indexResponse.status, 200);
+    const index = await indexResponse.json();
+    const gates = [];
+    for (const descriptor of index.manifests) {
+      const candidate = await http(registry, repository + '/manifests/' + descriptor.digest, token);
+      const manifest = await candidate.json();
+      assert.deepEqual(manifest.subject, { mediaType, digest: issue.digest, size: Buffer.byteLength(issue.raw) });
+      assert.equal(manifest.artifactType, approvalType);
+      const layer = manifest.layers[0];
+      const record = await http(registry, repository + '/blobs/' + layer.digest, token);
+      const bytes = Buffer.from(await record.arrayBuffer());
+      assert.equal(bytes.length, layer.size);
+      assert.equal('sha256:' + createHash('sha256').update(bytes).digest('hex'), layer.digest);
+      const envelope = JSON.parse(bytes);
+      const statement = JSON.parse(Buffer.from(envelope.payload, 'base64'));
+      assert.deepEqual(statement.subject[0].digest, { sha256: issue.digest.slice(7) });
+      assert.equal(statement.predicate.actor.role, 'review:riverside:sharing');
+      assert.equal(statement.predicate.decision, 'approved');
+      gates.push(statement.predicate.gate);
+    }
+    assert.deepEqual(gates.sort(), ['archive-review', 'publishing-review', 'sharing-review']);
+    const another = await publish(source.artifactType);
+    await reader.goto(version(another.digest));
+    await readerReview.getByText('WIP', { exact: true }).waitFor();
+    await writer.goto(version(another.digest));
+    await status.filter({ hasText: /^WIP$/ }).click();
+    await option('Archived').click();
+    await writerReview.getByText('Archived', { exact: true }).waitFor();
+    const archived = await writer.request.post(approvalURL, { form: { ...reviewForm, version: another.digest } });
+    assert.equal(archived.status(), 409);
+    console.log('Version status followed the configured review gates and signed decisions stayed linked to the exact issue.');
+  } finally {
+    await Promise.all(contexts.map(context => context.close()));
   }
 }
 
@@ -244,24 +378,17 @@ async function checkPackageApps(page, account) {
   await page.getByRole('button', { name: 'Add sample work package' }).click();
   await page.getByRole('link', { name: 'Level 02 coordination', exact: true }).waitFor();
   await page.getByRole('link', { name: 'Workspace apps' }).click();
-  await page.getByLabel('App name').fill('Package viewer');
-  const callback = editor + 'index.html';
-  await page.getByLabel('Callback URLs').fill(callback);
-  await page.getByLabel('Launch URL').fill(callback);
-  await page.getByLabel('View package types').fill(workPackage);
-  await page.getByLabel('View file types').fill('application/pdf');
-  await page.getByRole('button', { name: 'Register app' }).click();
+  await page.getByLabel('App domain').fill(appDomain);
+  await page.getByRole('button', { name: 'Find apps' }).click();
+  await page.getByRole('button', { name: 'Enable Package viewer' }).click();
   const configText = await page.locator('.app-registrations pre:visible').textContent();
   const config = JSON.parse(configText);
   assert.deepEqual(config.handles, [{ artifact_type: workPackage, intents: ['view'] }]);
   assert.deepEqual(config.file_handles, [{ media_type: 'application/pdf', intents: ['view'] }]);
-  const pdfOnly = await http(files, '/workspaces/' + account.id + '/apps', account.token, 'POST',
-    JSON.stringify({
-      name: 'PDF reader', redirect_uris: [editor], launch_url: editor,
-      file_handles: [{ media_type: 'application/pdf', intents: ['view'] }],
-    }), { 'Content-Type': 'application/json' });
-  assert.equal(pdfOnly.status, 201, await pdfOnly.clone().text());
-  assert.deepEqual((await pdfOnly.json()).handles, []);
+  const pdfOnly = await register(account, 'pdf-reader');
+  assert.equal(pdfOnly.handles, null);
+  await page.getByRole('button', { name: 'Refresh apps from ' + appDomain }).first().click();
+  await page.getByText('App list refreshed.', { exact: true }).waitFor();
 
   await page.getByRole('link', { name: 'My workspace' }).click();
   await page.getByRole('link', { name: 'Level 02 coordination', exact: true }).click();
@@ -357,7 +484,7 @@ async function main() {
       const grant = await authorize(alice, firstParty, firstPartyCallback,
         write ? read_scope + ' ' + write_scope : read_scope);
       const claims = JSON.parse(Buffer.from(grant.access_token.split('.')[1], 'base64url'));
-      assert.deepEqual(claims.access, [{
+      assert.deepEqual(claims.access.map(entry => ({ ...entry, actions: [...entry.actions].sort() })), [{
         type: 'repository', name: alice.repository, actions: write ? ['pull', 'push'] : ['pull'],
       }]);
       assert(![claims.aud].flat().includes('subsoil-registrar'));
@@ -371,22 +498,28 @@ async function main() {
     assert.equal(brand.headers.get('content-type'), 'image/svg+xml');
     await alice.page.getByText('Workspace apps', { exact: true }).click();
     const registration = alice.page.locator('#register-app');
-    await registration.getByLabel('App name').fill('Text editor');
     const publishCallback = editor + 'index.html';
-    await registration.getByLabel('Callback URLs').fill(editor + '\n' + publishCallback);
-    await registration.getByLabel('Artifact types to view').fill(notes + ', ' + review);
-    await registration.getByLabel('Artifact types to edit').fill(notes);
+    assert.equal((await preflightForEditor()).status, 403, 'an app origin needs an enabled registration');
+    await registration.getByLabel('App domain').fill(appDomain);
+    await registration.getByRole('button', { name: 'Find apps' }).click();
+    await alice.page.getByRole('button', { name: 'Enable Text editor' }).waitFor();
+    assert.equal((await preflightForEditor()).status, 403, 'discovery alone does not allow an origin');
     const registered = alice.page.waitForResponse(reply =>
       reply.url() === files + '/workspaces/' + alice.id + '/apps' && reply.request().method() === 'POST');
-    await registration.getByRole('button', { name: 'Register app' }).click();
+    await alice.page.getByRole('button', { name: 'Enable Text editor' }).click();
     const registeredReply = await registered;
     assert.equal(registeredReply.status(), 201, await registeredReply.text());
     const app = await registeredReply.json();
     assert.deepEqual(app.redirect_uris, [editor, publishCallback]);
-    await alice.page.getByText('App registered.', { exact: false }).waitFor();
+    await alice.page.getByText('App enabled.', { exact: false }).waitFor();
     const copyable = JSON.parse(await alice.page.locator('#app-config-json').textContent());
     assert.deepEqual(copyable.redirect_uris, app.redirect_uris);
-    const viewer = await register(alice, 'Preview', editor + 'index.html', [{ artifact_type: notes, intents: ['view'] }]);
+    const allowedOrigin = await preflightForEditor();
+    assert.equal(allowedOrigin.status, 204);
+    assert.equal(allowedOrigin.headers.get('access-control-allow-origin'), new URL(editor).origin);
+    const viewer = await register(alice, 'preview');
+    assert.notEqual(viewer.client_id, app.client_id);
+    assert.equal(viewer.domain, app.domain);
     const query = tag => '/handoff/applications?' + new URLSearchParams({ repository: alice.repository, reference: tag });
     const matched = await (await http(files, query('notes-v1'), alice.token)).json();
     assert.equal(matched.applications.length, 2);
@@ -414,7 +547,7 @@ async function main() {
     await page.getByText('Published notes-v2.', { exact: false }).waitFor();
     await alice.page.getByRole('link', { name: 'My workspace', exact: true }).click();
     await alice.page.getByRole('link', { name: 'notes-v2', exact: true }).waitFor();
-    console.log('Two apps matched by artifact type. The standalone editor opened and published directly to Zot.');
+    console.log('One domain registered two apps and enabled its registry origin. The editor opened and published directly to Zot.');
 
     const bobCatalog = await (await http(registry, '/v2/_catalog', bob.token)).json();
     assert.deepEqual(bobCatalog.repositories, [bob.repository]);
@@ -463,6 +596,13 @@ async function main() {
       { 'Content-Type': 'application/vnd.oci.image.manifest.v1+json' })).status, 201);
     console.log('Workspace boundaries held at the registry for both browser and OCI-native tokens.');
     await checkProjectFiles(browser, alice);
+    await checkVersionStatus(browser);
+    const appsEndpoint = '/workspaces/' + alice.id + '/apps';
+    const enabledApps = await (await http(files, appsEndpoint, alice.token)).json();
+    for (const enabled of enabledApps) {
+      assert.equal((await http(files, appsEndpoint + '/' + enabled.id, alice.token, 'DELETE')).status, 204);
+    }
+    assert.equal((await preflightForEditor()).status, 403, 'removing the final app removes direct browser access');
   } finally {
     await browser.close();
   }

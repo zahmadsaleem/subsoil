@@ -1,0 +1,49 @@
+{
+  "version": 1,
+  "apps": [
+    {
+      "id": "text-editor",
+      "name": "Text editor",
+      "protocol": "oci-handoff/1",
+      "launch_path": "/",
+      "callback_paths": ["/", "/index.html"],
+      "handles": [
+        {"artifact_type": "application/vnd.subsoil.demo.notes.v1", "intents": ["view", "edit"]},
+        {"artifact_type": "application/vnd.subsoil.demo.review.v1+json", "intents": ["view"]}
+      ]
+    },
+    {
+      "id": "preview",
+      "name": "Preview",
+      "protocol": "oci-handoff/1",
+      "launch_path": "/index.html",
+      "callback_paths": ["/index.html"],
+      "handles": [
+        {"artifact_type": "application/vnd.subsoil.demo.notes.v1", "intents": ["view"]}
+      ]
+    },
+    {
+      "id": "package-viewer",
+      "name": "Package viewer",
+      "protocol": "oci-handoff/1",
+      "launch_path": "/",
+      "callback_paths": ["/"],
+      "handles": [
+        {"artifact_type": "application/vnd.subsoil.demo.work-package.v1", "intents": ["view"]}
+      ],
+      "file_handles": [
+        {"media_type": "application/pdf", "intents": ["view"]}
+      ]
+    },
+    {
+      "id": "pdf-reader",
+      "name": "PDF reader",
+      "protocol": "oci-handoff/1",
+      "launch_path": "/index.html",
+      "callback_paths": ["/index.html"],
+      "file_handles": [
+        {"media_type": "application/pdf", "intents": ["view"]}
+      ]
+    }
+  ]
+}

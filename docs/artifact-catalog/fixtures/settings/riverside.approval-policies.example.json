@@ -1,0 +1,32 @@
+{
+  "approval_policies": [
+    {
+      "project": "riverside",
+      "registry": "https://registry.example.org",
+      "repository": "riverside/architecture",
+      "id": "riverside-information-sharing",
+      "version": "1",
+      "predicate_types": [
+        "https://subsoil.dev/predicates/information-decision/v1"
+      ],
+      "trusted_signers": [
+        {
+          "id": "subsoil-catalog-test-ed25519",
+          "label": "Test-only Subsoil catalog signer",
+          "algorithm": "ed25519",
+          "public_key": "nEXCd5jAoxk8/JnFUPDolF8el1QT5Q6hzI439gm6zNk="
+        }
+      ],
+      "gates": [
+        {
+          "id": "sharing-review",
+          "purpose": "sharing",
+          "actor_issuers": ["https://auth.example.org/realms/riverside"],
+          "reviewer_roles": ["information-manager"],
+          "signer_ids": ["subsoil-catalog-test-ed25519"],
+          "decisions": ["approved", "rejected"]
+        }
+      ]
+    }
+  ]
+}

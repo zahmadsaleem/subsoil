@@ -16,6 +16,7 @@ window.SubsoilWorkspace = (() => {
       element('app-config').hidden = true;
       element('app-config-json').textContent = '';
       element('registered-apps').replaceChildren();
+      element('discovered-apps').replaceChildren();
     };
     async function call(method, path, data) {
       const response = await fetch(path, {
@@ -32,11 +33,7 @@ window.SubsoilWorkspace = (() => {
     if (!workspace || controller.signal.aborted) return;
     const endpoint = '/workspaces/' + encodeURIComponent(workspace.id) + '/apps';
     const showConfig = app => {
-      const config = {
-        issuer: app.issuer, registry: app.registry, repository: app.repository,
-        client_id: app.client_id, redirect_uri: app.redirect_uris[0], redirect_uris: app.redirect_uris, handles: app.handles
-      };
-      const json = JSON.stringify(config, null, 2);
+      const json = JSON.stringify({ ...app, redirect_uri: app.redirect_uris[0] }, null, 2);
       element('app-config-json').textContent = json;
       element('app-config').hidden = false;
       element('app-config').open = true;
@@ -58,11 +55,21 @@ window.SubsoilWorkspace = (() => {
       const registrations = await call('GET', endpoint);
       element('registered-apps').replaceChildren(...registrations.map(app => {
         const item = document.createElement('li'), name = document.createElement('strong');
-        name.textContent = app.name;
-        item.append(name, button('Copy app config', async () => {
-          await navigator.clipboard.writeText(showConfig(app));
-          message.textContent = 'App configuration copied.';
-        }), button('Remove', async () => {
+        name.textContent = app.name + ' · ' + app.domain + (app.enabled ? '' : ' · Disabled');
+        item.append(name);
+        if (app.enabled) {
+          item.append(button('Copy app config', async () => {
+            await navigator.clipboard.writeText(showConfig(app));
+            message.textContent = 'App configuration copied.';
+          }), button('Refresh domain', async () => {
+            await call('POST', endpoint + '/refresh', { domain: app.domain });
+            element('app-config').hidden = true;
+            await list();
+            message.textContent = 'App list refreshed.';
+            window.dispatchEvent(new Event('subsoil-apps-changed'));
+          }));
+        }
+        item.append(button('Remove', async () => {
           await call('DELETE', endpoint + '/' + encodeURIComponent(app.id));
           element('app-config').hidden = true;
           await list();
@@ -75,24 +82,26 @@ window.SubsoilWorkspace = (() => {
     form.onsubmit = event => {
       event.preventDefault();
       act(async () => {
-        const fields = new FormData(form), handles = new Map();
-        for (const intent of ['view', 'edit']) {
-          for (const type of fields.get(intent + '_types').split(',').map(value => value.trim()).filter(Boolean)) {
-            if (!handles.has(type)) handles.set(type, new Set());
-            handles.get(type).add(intent);
-          }
-        }
-        const app = await call('POST', endpoint, {
-          name: fields.get('app_name'), redirect_uris: fields.get('callback_urls').split(/\r?\n/).map(url => url.trim()).filter(Boolean),
-          launch_url: fields.get('launch_url'),
-          handles: [...handles].map(([artifact_type, intents]) => ({ artifact_type, intents: [...intents] }))
-        });
-        await list();
-        showConfig(app);
-        message.textContent = 'App registered. Copy its configuration into your app.';
-        window.dispatchEvent(new Event('subsoil-apps-changed'));
+        const domain = new FormData(form).get('domain');
+        const choices = element('discovered-apps');
+        choices.replaceChildren();
+        const apps = await call('POST', endpoint + '/discover', { domain });
+        if (!apps.length) message.textContent = 'This domain has published an empty app list.';
+        choices.replaceChildren(...apps.map(choice => {
+          const item = document.createElement('li');
+          item.append(button('Enable ' + choice.name, async () => {
+            const app = await call('POST', endpoint, { domain, app_id: choice.id });
+            await list();
+            item.remove();
+            showConfig(app);
+            message.textContent = 'App enabled. Copy its configuration into your app.';
+            window.dispatchEvent(new Event('subsoil-apps-changed'));
+          }));
+          return item;
+        }));
       });
     };
+    if (workspace.developer_domain && !form.elements.domain.value) form.elements.domain.value = workspace.developer_domain;
     await list();
     panel.hidden = false;
     return workspace.repository;

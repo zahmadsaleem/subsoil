@@ -66,6 +66,10 @@ func (store *cdeSessions) prune(now time.Time) {
 
 func (c *cde) tokenExchange(ctx context.Context, values url.Values) (cdeTokens, error) {
 	values.Set("client_id", c.s.config.ClientID)
+	return c.exchangeToken(ctx, values)
+}
+
+func (c *cde) exchangeToken(ctx context.Context, values url.Values) (cdeTokens, error) {
 	values.Set("resource", c.s.config.Registry)
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, c.issuerUpstream+keycloakOIDC+"token",
 		strings.NewReader(values.Encode()))

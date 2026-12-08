@@ -1,0 +1,55 @@
+{
+  "version": 1,
+  "apps": [
+    {
+      "id": "opening-maniac",
+      "name": "Opening Maniac",
+      "protocol": "oci-handoff/1",
+      "launch_path": "/opening-maniac/open-artifact/",
+      "callback_paths": [
+        "/opening-maniac/registry-callback.html"
+      ],
+      "handles": [
+        {
+          "artifact_type": "application/vnd.opening-maniac.project.v1",
+          "intents": [
+            "edit"
+          ]
+        }
+      ],
+      "file_handles": [
+        {
+          "media_type": "application/x-step",
+          "intents": [
+            "edit"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "fire-expert",
+      "name": "Fire Expert",
+      "protocol": "oci-handoff/1",
+      "launch_path": "/fire-expert/open-artifact/",
+      "callback_paths": [
+        "/fire-expert/registry-callback.html"
+      ],
+      "handles": [
+        {
+          "artifact_type": "application/vnd.fire-expert.project.v1",
+          "intents": [
+            "edit"
+          ]
+        }
+      ],
+      "file_handles": [
+        {
+          "media_type": "application/x-step",
+          "intents": [
+            "edit"
+          ]
+        }
+      ]
+    }
+  ]
+}

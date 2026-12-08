@@ -60,12 +60,12 @@ func (s *service) seedWorkspaceArtifact(ctx context.Context, token, repo, tag, a
 		return fmt.Errorf("check workspace sample returned %d", code)
 	}
 	config := []byte("{}")
-	if err := s.seedBlob(ctx, token, base, config); err != nil {
+	if err := s.uploadRegistryBlob(ctx, token, base, config); err != nil {
 		return err
 	}
 	layers := make([]descriptor, 0, len(files))
 	for _, file := range files {
-		if err := s.seedBlob(ctx, token, base, file.Bytes); err != nil {
+		if err := s.uploadRegistryBlob(ctx, token, base, file.Bytes); err != nil {
 			return err
 		}
 		layers = append(layers, descriptor{file.MediaType, digest(file.Bytes), len(file.Bytes), file.Annotations})
@@ -92,18 +92,18 @@ func (s *service) seedWorkspaceArtifact(ctx context.Context, token, repo, tag, a
 	return nil
 }
 
-func (s *service) seedBlob(ctx context.Context, token, repoPath string, body []byte) error {
+func (s *service) uploadRegistryBlob(ctx context.Context, token, repoPath string, body []byte) error {
 	uploads := repoPath + "/blobs/uploads/"
 	code, headers, err := s.workspaceRequest(ctx, token, http.MethodPost, uploads, "", nil)
 	if err != nil {
 		return err
 	}
 	if code != http.StatusAccepted {
-		return fmt.Errorf("start workspace sample upload returned %d", code)
+		return fmt.Errorf("start blob upload returned %d", code)
 	}
 	location, err := url.Parse(headers.Get("Location"))
 	if err != nil || !strings.HasPrefix(location.EscapedPath(), uploads) {
-		return fmt.Errorf("workspace sample upload returned an invalid location")
+		return fmt.Errorf("blob upload returned an invalid location")
 	}
 	query := location.Query()
 	query.Set("digest", digest(body))
@@ -113,7 +113,7 @@ func (s *service) seedBlob(ctx context.Context, token, repoPath string, body []b
 		return err
 	}
 	if code != http.StatusCreated {
-		return fmt.Errorf("upload workspace sample returned %d", code)
+		return fmt.Errorf("upload blob returned %d", code)
 	}
 	return nil
 }

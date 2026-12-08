@@ -1,0 +1,31 @@
+{
+  "_type": "https://in-toto.io/Statement/v1",
+  "subject": [
+    {
+      "name": "https://registry.example.org/v2/riverside/architecture/manifests/sha256:4a2b16830b752e263b0014792e9b3de890391a8f1365d80ac17b1937507a8540",
+      "digest": {
+        "sha256": "4a2b16830b752e263b0014792e9b3de890391a8f1365d80ac17b1937507a8540"
+      }
+    }
+  ],
+  "predicateType": "https://subsoil.dev/predicates/information-decision/v1",
+  "predicate": {
+    "project": "riverside",
+    "registry": "https://registry.example.org",
+    "repository": "riverside/architecture",
+    "gate": "sharing-review",
+    "purpose": "sharing",
+    "decision": "approved",
+    "actor": {
+      "issuer": "https://auth.example.org/realms/riverside",
+      "subject": "f7925817-5190-43aa-8082-63994ba13092",
+      "role": "information-manager",
+      "displayName": "Morgan Lee"
+    },
+    "decidedAt": "2026-12-03T13:45:00Z",
+    "policy": {
+      "id": "riverside-information-sharing",
+      "version": "1"
+    }
+  }
+}

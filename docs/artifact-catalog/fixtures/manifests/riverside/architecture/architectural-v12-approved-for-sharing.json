@@ -1,0 +1,29 @@
+{
+  "schemaVersion": 2,
+  "mediaType": "application/vnd.oci.image.manifest.v1+json",
+  "artifactType": "application/vnd.subsoil.information-decision.v1",
+  "config": {
+    "mediaType": "application/vnd.oci.empty.v1+json",
+    "digest": "sha256:44136fa355b3678a1146ad16f7e8649e94fb4fc21fe77e8310c060f61caaff8a",
+    "size": 2
+  },
+  "subject": {
+    "mediaType": "application/vnd.oci.image.manifest.v1+json",
+    "digest": "sha256:4a2b16830b752e263b0014792e9b3de890391a8f1365d80ac17b1937507a8540",
+    "size": 714
+  },
+  "layers": [
+    {
+      "mediaType": "application/vnd.in-toto.information-decision+dsse",
+      "digest": "sha256:324fd1819be3174aff53e5491b40e3999a527907d455e9f0901eb222ca5cad2c",
+      "size": 1575,
+      "annotations": {
+        "dev.subsoil.role": "attestation",
+        "org.opencontainers.image.title": "architectural-v12-sharing.dsse.json"
+      }
+    }
+  ],
+  "annotations": {
+    "org.opencontainers.image.title": "Architectural v12 \u00b7 Approved for sharing"
+  }
+}

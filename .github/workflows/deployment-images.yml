@@ -48,11 +48,11 @@ jobs:
         run: |
           npm install --prefix "$RUNNER_TEMP/subsoil-browser" --no-save playwright@1.65.1
           node "$RUNNER_TEMP/subsoil-browser/node_modules/playwright/cli.js" install --with-deps chromium
-          python3 -m http.server 5173 --bind 127.0.0.1 --directory examples/editor > "$RUNNER_TEMP/subsoil-starter.log" 2>&1 &
           NODE_PATH="$RUNNER_TEMP/subsoil-browser/node_modules" node demo/workspace-smoke.cjs
       - name: Check the hosted HTTPS configuration
         run: |
           python3 deploy/configure.py --files-host files.subsoil.test --registry-host registry.subsoil.test --auth-host auth.subsoil.test
+          cp demo/apps/.well-known/dev.subsoil build/hosted/app-discovery.json
           cat > "$RUNNER_TEMP/subsoil-Caddyfile" <<'EOF'
           {
             local_certs
