@@ -553,8 +553,13 @@ func (i *identity) owner(ctx context.Context, authorization string) (string, err
 	return subject, nil
 }
 
-func (i *identity) discovery(w http.ResponseWriter, _ *http.Request) {
-	w.Header().Set("Access-Control-Allow-Origin", "*")
+func (i *identity) discovery(w http.ResponseWriter, r *http.Request) {
+	allowedOrigin := "*"
+	if origin := r.Header.Get("Origin"); slices.Contains(i.cors, origin) {
+		allowedOrigin = origin
+	}
+	w.Header().Add("Vary", "Origin")
+	w.Header().Set("Access-Control-Allow-Origin", allowedOrigin)
 	writeJSON(w, http.StatusOK, map[string]any{
 		"issuer": i.issuer, "authorization_endpoint": i.issuer + identityAuthorizePath,
 		"token_endpoint": i.issuer + identityTokenPath, "jwks_uri": i.issuer + identityKeysPath,

@@ -18,7 +18,8 @@ Docker Compose starts the [starter editor](../examples/editor/) at
 
 ## Connect your own app
 
-Serve a JSON document at `https://<your-domain>/.well-known/dev.subsoil`. Give
+Serve a JSON document at
+`https://<your-domain>/.well-known/appspecific/dev.subsoil.handoff.json`. Give
 each app a stable lowercase ID, a display name, and exact launch and callback
 paths on that domain. Declare package types, file types, or both. This example
 opens a whole work package or starts at a selected PDF.
@@ -69,8 +70,8 @@ files directly from Zot.
 
 ### Publish the built-in app list
 
-The built-in apps use the [same discovery document](../demo/apps/.well-known/dev.subsoil).
-Serve that document at `https://apps.subsoil.dev/.well-known/dev.subsoil`
+The built-in apps use the [same discovery document](../demo/apps/.well-known/appspecific/dev.subsoil.handoff.json).
+Serve that document at `https://apps.subsoil.dev/.well-known/appspecific/dev.subsoil.handoff.json`
 before deploying the hosted stack. The deployment verifies the published list
 and passes it to the Subsoil binary, which also registers the OAuth clients. The `built_in_apps` configuration
 pins the domain, approved app IDs, and OAuth callbacks. Additional trusted
@@ -109,7 +110,8 @@ the hosted Compose environment, plus `SUBSOIL_SMTP_USER` and
 
 ```text
 Build a browser app that opens and publishes files in a Subsoil workspace.
-Publish its discovery document at /.well-known/dev.subsoil on its domain. Use the contract and starter editor at
+Publish its discovery document at /.well-known/appspecific/dev.subsoil.handoff.json
+on its domain. Use the contract and starter editor at
 https://github.com/zahmadsaleem/subsoil/blob/main/docs/ARCHITECTURE.md
 and https://github.com/zahmadsaleem/subsoil/tree/main/examples/editor.
 Use my workspace app configuration from the guide at

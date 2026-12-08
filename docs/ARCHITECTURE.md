@@ -94,7 +94,7 @@ packages for an exact issued IFC.
 ### App registration
 
 A workspace owner enters an app publisher’s domain and enables individual apps
-from its discovery document at `https://<domain>/.well-known/dev.subsoil`.
+from its discovery document at `https://<domain>/.well-known/appspecific/dev.subsoil.handoff.json`.
 The domain and each app’s stable `id` identify the registration. The document
 lists the app name, `oci-handoff/1` protocol, and exact launch and OAuth callback
 paths on that origin. Subsoil verifies the document over HTTPS at registration

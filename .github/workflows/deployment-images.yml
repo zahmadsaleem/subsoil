@@ -52,7 +52,7 @@ jobs:
       - name: Check the hosted HTTPS configuration
         run: |
           python3 deploy/configure.py --files-host files.subsoil.test --registry-host registry.subsoil.test --auth-host auth.subsoil.test
-          cp demo/apps/.well-known/dev.subsoil build/hosted/app-discovery.json
+          cp demo/apps/.well-known/appspecific/dev.subsoil.handoff.json build/hosted/app-discovery.json
           cat > "$RUNNER_TEMP/subsoil-Caddyfile" <<'EOF'
           {
             local_certs

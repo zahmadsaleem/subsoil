@@ -96,13 +96,22 @@ func (s *identitySMTP) send(address, link string) error {
 	if err := connection.SetDeadline(time.Now().Add(10 * time.Second)); err != nil {
 		return err
 	}
+	tlsConfig := &tls.Config{ServerName: s.Host, MinVersion: tls.VersionTLS12}
+	implicitTLS := s.Port == "465"
+	if implicitTLS {
+		secure := tls.Client(connection, tlsConfig)
+		if err := secure.Handshake(); err != nil {
+			return err
+		}
+		connection = secure
+	}
 	client, err := smtp.NewClient(connection, s.Host)
 	if err != nil {
 		return err
 	}
 	defer client.Close()
-	if ok, _ := client.Extension("STARTTLS"); ok {
-		if err := client.StartTLS(&tls.Config{ServerName: s.Host, MinVersion: tls.VersionTLS12}); err != nil {
+	if ok, _ := client.Extension("STARTTLS"); ok && !implicitTLS {
+		if err := client.StartTLS(tlsConfig); err != nil {
 			return err
 		}
 	}

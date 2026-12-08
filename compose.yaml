@@ -43,7 +43,7 @@ services:
       SUBSOIL_SMTP_HOST: mailpit
       SUBSOIL_SMTP_PORT: '1025'
       SUBSOIL_SMTP_FROM: demo@subsoil.test
-      SUBSOIL_BUILTIN_APPS_FILE: /demo/apps/.well-known/dev.subsoil
+      SUBSOIL_BUILTIN_APPS_FILE: /demo/apps/.well-known/appspecific/dev.subsoil.handoff.json
       SUBSOIL_DEVELOPMENT_APP_DISCOVERY: http://app-demo:5173
     volumes:
       - ./demo/subsoil.json:/demo/subsoil.json:ro

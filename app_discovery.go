@@ -16,7 +16,7 @@ import (
 	"unicode"
 )
 
-const appDiscoveryPath = "/.well-known/dev.subsoil"
+const appDiscoveryPath = "/.well-known/appspecific/dev.subsoil.handoff.json"
 const maxAppManifest = 96 << 10
 
 var domainLabel = regexp.MustCompile(`^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$`)
