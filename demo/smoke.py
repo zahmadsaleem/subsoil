@@ -1,8 +1,8 @@
-"""End-to-end contract checks against the Compose Keycloak, gateway, Zot and Subsoil services."""
+"""End-to-end contract checks against the Subsoil issuer, gateway and Zot."""
 import base64, hashlib, html, http.cookiejar, json, os, secrets, urllib.error, urllib.parse, urllib.request
 REGISTRY=os.getenv('REGISTRY_URL','http://localhost:5001')
 SUBSOIL=os.getenv('SUBSOIL_URL','http://localhost:5080')
-ISSUER=os.getenv('ISSUER_URL','http://localhost:8080/realms/subsoil')
+ISSUER=os.getenv('ISSUER_URL','http://localhost:8080')
 PUBLIC_ISSUER=os.getenv('ISSUER_PUBLIC',ISSUER)
 APP_ORIGIN='https://apps.subsoil.dev'
 class NoRedirect(urllib.request.HTTPRedirectHandler):
@@ -26,27 +26,29 @@ def oauth(username,scope,client='subsoil-browser',callback='http://localhost:508
             if urllib.parse.urlsplit(request.full_url).netloc==urllib.parse.urlsplit(ISSUER).netloc: return True
             return super().return_ok_secure(cookie,request)
     jar=http.cookiejar.CookieJar(policy=DemoCookiePolicy());opener=urllib.request.build_opener(urllib.request.HTTPCookieProcessor(jar),NoRedirect())
-    page=response(ISSUER+'/protocol/openid-connect/auth?'+query,opener=opener)
+    page=response(ISSUER+'/oauth2/authorize?'+query,opener=opener)
     assert page.status==200, ('login',page.status,page.read().decode()[:200])
     from html.parser import HTMLParser
     class Form(HTMLParser):
         action=None
+        csrf=None
         def handle_starttag(self,tag,attrs):
             attrs=dict(attrs)
-            if tag=='form' and attrs.get('id')=='kc-form-login': self.action=attrs.get('action')
-    form=Form();form.feed(page.read().decode());assert form.action,'Keycloak login form'
-    fields=urllib.parse.urlencode({'username':username,'password':username+'-demo-password','credentialId':''}).encode()
-    action=html.unescape(form.action).replace(PUBLIC_ISSUER,ISSUER,1)
+            if tag=='form' and attrs.get('id')=='login-form': self.action=attrs.get('action')
+            if tag=='input' and attrs.get('name')=='csrf': self.csrf=attrs.get('value')
+    form=Form();form.feed(page.read().decode());assert form.action and form.csrf,'Subsoil login form'
+    fields=urllib.parse.urlencode({'username':username,'password':username+'-demo-password','csrf':form.csrf,'action':'login'}).encode()
+    action=urllib.parse.urljoin(ISSUER, html.unescape(form.action))
     logged=response(action,'POST',fields,content_type='application/x-www-form-urlencoded',opener=opener)
     assert logged.status in (302,303),('login result',logged.status,logged.read().decode()[:500])
     location=logged.headers['Location'];params=urllib.parse.parse_qs(urllib.parse.urlsplit(location).query)
     assert params.get('state')==[state] and params.get('iss')==[PUBLIC_ISSUER],params
     assert 'code' in params, params
     fields=urllib.parse.urlencode({'grant_type':'authorization_code','client_id':client,'redirect_uri':callback,'code':params['code'][0],'code_verifier':verifier,'resource':'http://localhost:5001'}).encode()
-    reply=response(ISSUER+'/protocol/openid-connect/token','POST',fields,content_type='application/x-www-form-urlencoded')
+    reply=response(ISSUER+'/oauth2/token','POST',fields,content_type='application/x-www-form-urlencoded')
     assert reply.status==200,('token',reply.status,reply.read().decode())
     token=json.load(reply)
-    replay=response(ISSUER+'/protocol/openid-connect/token','POST',fields,content_type='application/x-www-form-urlencoded')
+    replay=response(ISSUER+'/oauth2/token','POST',fields,content_type='application/x-www-form-urlencoded')
     assert replay.status==400,'authorization codes are single-use'
     return token
 
@@ -111,12 +113,12 @@ def main():
     assert response(REGISTRY+'/v2/reviews/model/tags/list',token=reader['access_token']).status in (401,403)
     report.append('Zot denied reader uploads and another repository')
     basic=base64.b64encode(b'reader:reader-demo-password').decode()
-    endpoint=ISSUER+'/protocol/docker-v2/auth?'+urllib.parse.urlencode({'service':'zot','scope':'repository:project/model:pull,push'})
+    endpoint=ISSUER+'/oauth2/registry?'+urllib.parse.urlencode({'service':'zot','scope':'repository:project/model:pull,push'})
     with urllib.request.urlopen(urllib.request.Request(endpoint,headers={'Authorization':'Basic '+basic}),timeout=15) as native:
         native=json.load(native)['token']
     assert claims(native)['access'][0]['actions']==['pull']
     assert response(REGISTRY+'/v2/project/model/manifests/issued',token=native).status==200
-    report.append('native Distribution clients also use Keycloak with reader-only repository permissions')
+    report.append('native Distribution clients received reader-only repository permissions')
     catalog = response(SUBSOIL + '/files/_catalog', token=token)
     assert 'project/model' in json.load(catalog)['repositories']
     browsed = response(SUBSOIL + '/files/project/model/manifests/issued', token=reader['access_token'])
@@ -177,10 +179,9 @@ def main():
     assert response(REGISTRY+'/v2/project/model/blobs/'+sha(edited),token=reader['access_token']).read()==edited
     versions=response(SUBSOIL+'/files/project/model/tags/list',token=token);assert tag in json.load(versions)['tags']
     report.append('The app origin passed upload and manifest preflights, published to Zot, and reopened by digest')
-    unknown=response(ISSUER+'/protocol/openid-connect/token','POST',urllib.parse.urlencode({'grant_type':'client_credentials','client_id':'wrong-audience','client_secret':'wrong-audience-demo-secret'}).encode(),content_type='application/x-www-form-urlencoded')
-    unknown=json.load(unknown)['access_token'];assert 'zot' not in claims(unknown).get('aud',[])
+    unknown=oauth('reader','openid')['id_token'];assert 'zot' not in claims(unknown).get('aud',[])
     assert response(REGISTRY+'/v2/project/model/manifests/issued',token=unknown).status in (401,403)
-    report.append('gateway rejected a genuine Keycloak token with the wrong audience')
+    report.append('gateway rejected an issuer-signed ID token with the wrong audience for Zot')
     assert response(SUBSOIL+'/v2/project/model/manifests/issued','PUT',b'{}',token,'application/json').status==404
     report.append('Subsoil exposes no OCI storage endpoint')
     print(json.dumps({'passed':report,'version':tag,'digest':sha(raw)},indent=2))

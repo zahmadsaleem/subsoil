@@ -124,9 +124,9 @@ the records.
 
 ## What the prototype demonstrates
 
-The Subsoil example uses Zot to store published files and Keycloak for sign-in
-and scoped access. A user can open a version or an individual file from a work
-package in a registered app and publish a new version from the starter editor.
+The Subsoil example uses Zot to store published files and embeds an OAuth issuer
+for sign-in and scoped access. A user can open a version or an individual
+file from a work package in a registered app and publish a new version from the starter editor.
 That demonstrates the exact-version handoff and publication. The pilot adds
 governed issue and acceptance, verification of decision records, and recovery
 from a copy held by the owner. [Connect an app](DEVELOPMENT.md)

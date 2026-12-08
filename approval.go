@@ -9,7 +9,6 @@ import (
 	"fmt"
 	"net/http"
 	"net/url"
-	"os"
 	"regexp"
 	"slices"
 	"strings"
@@ -92,7 +91,7 @@ type approvalService struct {
 	publishMu   sync.Mutex
 }
 
-func loadApprovals(config configuration, file string) (*approvalService, error) {
+func loadApprovals(config configuration, creds *approvalCredentials) (*approvalService, error) {
 	if len(config.ApprovalPolicies) == 0 {
 		return nil, nil
 	}
@@ -132,12 +131,7 @@ func loadApprovals(config configuration, file string) (*approvalService, error) 
 		}
 		policies[policy.Repository] = policy
 	}
-	raw, err := os.ReadFile(file)
-	if err != nil {
-		return nil, fmt.Errorf("load approval service credentials: %w", err)
-	}
-	var creds approvalCredentials
-	if err := json.Unmarshal(raw, &creds); err != nil || creds.ClientID == config.ClientID ||
+	if creds == nil || creds.ClientID == config.ClientID ||
 		creds.ClientID == "" || creds.ClientSecret == "" || creds.Subject == "" {
 		return nil, errors.New("invalid approval service credentials")
 	}
@@ -147,7 +141,7 @@ func loadApprovals(config configuration, file string) (*approvalService, error) 
 	}
 	key := ed25519.NewKeyFromSeed(seed)
 	public := key.Public().(ed25519.PublicKey)
-	return &approvalService{policies: policies, credentials: creds, signingKey: key, verifier: public, keyID: digest(public)}, nil
+	return &approvalService{policies: policies, credentials: *creds, signingKey: key, verifier: public, keyID: digest(public)}, nil
 }
 
 func (a *approvalService) eligible(repo, artifactType string) (approvalPolicy, bool) {

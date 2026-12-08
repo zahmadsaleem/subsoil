@@ -6,7 +6,7 @@ const { readFile } = require('node:fs/promises');
 const { chromium } = require('playwright');
 
 const files = 'http://localhost:5080';
-const issuer = 'http://localhost:8080/realms/subsoil';
+const issuer = 'http://localhost:8080';
 const registry = 'http://localhost:5001';
 const editor = 'http://localhost:5173/';
 const appDomain = new URL(editor).host;
@@ -20,11 +20,11 @@ async function verifyEmail(page, email) {
     const item = inbox.messages?.find(message => message.To.some(recipient => recipient.Address.toLowerCase() === email));
     if (item) {
       const message = await (await fetch('http://localhost:8025/api/v1/message/' + item.ID)).json();
-      const link = message.Text.match(/https?:\/\/[^\s<]+\/login-actions\/action-token\?[^\s<]+/);
-      assert(link, 'Keycloak sent an email verification link');
+      const link = message.Text.match(/https?:\/\/[^\s<]+\/oauth2\/verify\?[^\s<]+/);
+      assert(link, 'Subsoil sent an email verification link');
       await page.goto(link[0]);
-      const confirm = page.locator('#kc-info-message a[href*="/login-actions/action-token"]');
-      if (await confirm.isVisible()) await confirm.click();
+      await page.getByRole('button', { name: 'Confirm email' }).click();
+      await page.getByRole('heading', { name: 'Email confirmed' }).waitFor();
       return;
     }
     await new Promise(resolve => setTimeout(resolve, 500));
@@ -34,7 +34,7 @@ async function verifyEmail(page, email) {
 }
 
 function tokenResponse(page) {
-  return page.waitForResponse(reply => reply.url() === issuer + '/protocol/openid-connect/token' && reply.request().method() === 'POST');
+  return page.waitForResponse(reply => reply.url() === issuer + '/oauth2/token' && reply.request().method() === 'POST');
 }
 
 async function checkTheme(page) {
@@ -52,42 +52,26 @@ async function signUp(browser, label) {
   await checkTheme(page);
   await page.getByRole('link', { name: 'Register' }).click();
   await checkTheme(page);
-  const form = page.locator('#kc-register-form');
+  const form = page.locator('#signup-form');
   await form.locator('#firstName').fill(label);
   await form.locator('#lastName').fill('Workspace');
   await form.locator('#email').fill(email);
   await form.locator('#username').fill(name);
-  if (await form.locator('#password').isVisible()) {
-    await form.locator('#password').fill(password);
-    await form.locator('#password-confirm').fill(password);
-  }
+  await form.locator('#password').fill(password);
+  await form.locator('#password-confirm').fill(password);
   await form.locator('[type=submit]').click();
-  const authenticated = tokenResponse(page);
-  const provisioned = page.waitForResponse(reply => reply.url() === files + '/workspace');
-  // Report the page that blocked setup without printing action links or tokens.
-  const observed = Promise.all([authenticated, provisioned]);
-  observed.catch(() => {});
   await verifyEmail(page, email);
-  const update = page.locator('#kc-passwd-update-form');
-  await update.waitFor({ timeout: 5000 }).catch(() => {});
-  if (await update.isVisible()) {
-    await update.locator('#password-new').fill(password);
-    await update.locator('#password-confirm').fill(password);
-    await update.locator('[type=submit]').click();
-  }
-  await page.waitForURL(url => url.origin === files && url.pathname === '/explore', { timeout: 3000 }).catch(() => {});
-  if (!page.url().startsWith(files + '/explore')) {
-    console.log('Email confirmation returned to ' + new URL(page.url()).pathname + '.');
-    await page.goto(files + '/explore');
-    await page.getByRole('button', { name: 'Sign in', exact: true }).click();
-    const login = page.locator('#kc-form-login');
-    await login.waitFor({ timeout: 4000 }).catch(() => {});
-    if (await login.isVisible()) {
-      await login.locator('#username').fill(name);
-      await login.locator('#password').fill(password);
-      await login.locator('[type=submit]').click();
-    }
-  }
+  await page.goto(files + '/explore');
+  const observed = Promise.all([
+    tokenResponse(page),
+    page.waitForResponse(reply => reply.url() === files + '/workspace'),
+  ]);
+  observed.catch(() => {});
+  await page.getByRole('button', { name: 'Sign in', exact: true }).click();
+  const login = page.locator('#login-form');
+  await login.locator('#username').fill(name);
+  await login.locator('#password').fill(password);
+  await login.locator('[type=submit]').click();
   const [reply, workspace] = await observed;
   assert.equal(reply.status(), 200, 'Workspace PKCE token');
   const granted = await reply.json();
@@ -152,15 +136,19 @@ async function authorize(account, app, callback, scope, expectedStatus = 200) {
       code_challenge: createHash('sha256').update(verifier).digest('base64url'),
       resource: registry,
     });
-    await page.goto(issuer + '/protocol/openid-connect/auth?' + request);
-    const accept = page.locator('#kc-oauth #kc-login');
+    await page.goto(issuer + '/oauth2/authorize?' + request);
+    const accept = page.locator('#consent-form button[value=allow]');
     if (await accept.isVisible()) await accept.click();
     const reply = new URL((await returned).url()).searchParams;
+    if (expectedStatus === 400 && reply.has('error')) {
+      assert.equal(reply.get('state'), state);
+      return { error: reply.get('error') };
+    }
     assert.equal(reply.get('error'), null, reply.get('error_description') || 'authorization succeeded');
     assert.equal(reply.get('state'), state);
     assert.equal(reply.get('iss'), issuer);
     assert(reply.get('code'), 'authorization code returned to the exact callback');
-    const token = await fetch(issuer + '/protocol/openid-connect/token', {
+    const token = await fetch(issuer + '/oauth2/token', {
       method: 'POST', body: new URLSearchParams({
         grant_type: 'authorization_code', client_id: app.client_id, redirect_uri: callback,
         code: reply.get('code'), code_verifier: verifier, resource: registry,
@@ -187,7 +175,7 @@ async function checkVersionStatus(browser) {
       await page.getByRole('link', { name: 'Sign in', exact: true }).click();
       await page.locator('#username').fill(name);
       await page.locator('#password').fill(name + '-demo-password');
-      await page.locator('#kc-login').click();
+      await page.locator('#login-form button[type=submit]').click();
       await page.getByRole('heading', { name: 'Project files', exact: true }).waitFor();
     }
     const configuration = await (await fetch(files + '/connect/fire-expert/configuration')).json();
@@ -307,13 +295,13 @@ async function checkProjectFiles(browser, account) {
     const page = await context.newPage();
     const browserTokenRequests = [];
     page.on('request', request => {
-      if (request.url() === issuer + '/protocol/openid-connect/token') browserTokenRequests.push(request);
+      if (request.url() === issuer + '/oauth2/token') browserTokenRequests.push(request);
     });
     await page.goto(files + '/');
     await page.getByRole('link', { name: 'Sign in', exact: true }).click();
     await page.locator('#username').fill('reader');
     await page.locator('#password').fill('reader-demo-password');
-    await page.locator('#kc-login').click();
+    await page.locator('#login-form button[type=submit]').click();
     await page.getByRole('heading', { name: 'Project files' }).waitFor();
     assert.equal(browserTokenRequests.length, 0, 'Go exchanges the CDE authorization code');
     const session = (await context.cookies(files)).find(cookie => cookie.name === 'subsoil_cde');
@@ -438,7 +426,7 @@ async function checkPackageApps(page, account) {
     await viewer.getByLabel('App configuration').fill(configText);
     await viewer.getByRole('button', { name: 'Connect', exact: true }).click();
     await viewer.getByRole('button', { name: 'Sign in to open' }).click();
-    const consent = viewer.locator('#kc-oauth #kc-login');
+    const consent = viewer.locator('#consent-form button[value=allow]');
     await Promise.race([
       consent.waitFor({ timeout: 6000 }).catch(() => {}),
       viewer.getByRole('heading', { name: 'Level 02 coordination' }).waitFor({ timeout: 6000 }).catch(() => {}),
@@ -490,11 +478,10 @@ async function main() {
       assert(![claims.aud].flat().includes('subsoil-registrar'));
     }
     console.log('The first-party client received separate pull and push grants for the verified account’s workspace.');
-    const account = await fetch(issuer + '/account/');
+    const account = await fetch(issuer + '/oauth2/account');
     assert.equal(account.status, 200);
-    const logo = (await account.text()).match(/"resourceUrl": "([^"]+)"/);
-    assert(logo, 'Keycloak supplied an account theme resource path');
-    const brand = await fetch(new URL(logo[1] + '/img/subsoil-logo.svg', issuer));
+    assert.match(await account.text(), /src="\/brand\/logo\.svg"/);
+    const brand = await fetch(issuer + '/brand/logo.svg');
     assert.equal(brand.headers.get('content-type'), 'image/svg+xml');
     await alice.page.getByText('Workspace apps', { exact: true }).click();
     const registration = alice.page.locator('#register-app');
@@ -536,7 +523,7 @@ async function main() {
     await page.getByRole('button', { name: 'Connect', exact: true }).click();
     const access = tokenResponse(page);
     await page.getByRole('button', { name: 'Sign in to open' }).click();
-    const consent = page.locator('#kc-oauth #kc-login');
+    const consent = page.locator('#consent-form button[value=allow]');
     await consent.waitFor({ timeout: 5000 }).catch(() => {});
     if (await consent.isVisible()) await consent.click();
     const appToken = (await (await access).json()).access_token;
@@ -569,7 +556,7 @@ async function main() {
     assert(denied.includes((await http(registry, bobBase + '/manifests/notes-v1', write.access_token)).status));
     assert(denied.includes((await http(registry, bobBase + '/manifests/foreign', write.access_token, 'PUT', ownManifest, manifestHeaders)).status));
     const wrongUser = await authorize(bob, app, publishCallback, repositoryScope + ':pull', 400);
-    assert.equal(wrongUser.error, 'invalid_grant');
+    assert.equal(wrongUser.error, 'access_denied');
     assert(denied.includes((await http(registry, aliceBase + '/tags/list', bob.token)).status));
     assert(denied.includes((await http(registry, aliceBase + '/manifests/notes-v1', bob.token)).status));
     assert(denied.includes((await http(registry, aliceBase + '/blobs/uploads/', bob.token, 'POST')).status));
@@ -584,7 +571,7 @@ async function main() {
     assert.equal((await http(files, '/workspaces/' + alice.id + '/apps', bob.token)).status, 403);
     assert.equal((await http(files, '/workspaces/' + alice.id + '/apps', appToken)).status, 403);
     const request = new URLSearchParams({ service: 'zot', scope: 'repository:' + alice.repository + ':pull,push repository:' + bob.repository + ':pull,push' });
-    const native = await fetch(issuer + '/protocol/docker-v2/auth?' + request, {
+    const native = await fetch(issuer + '/oauth2/registry?' + request, {
       headers: { Authorization: 'Basic ' + Buffer.from(bob.name + ':' + password).toString('base64') }
     });
     assert.equal(native.status, 200);

@@ -2,13 +2,10 @@ package main
 
 import (
 	"context"
-	"encoding/json"
 	"io"
 	"net/http"
 	"net/http/httptest"
 	"net/netip"
-	"strings"
-	"sync"
 	"sync/atomic"
 	"testing"
 )
@@ -29,44 +26,15 @@ func TestWorkspaceDomainRegistrationAndRefresh(t *testing.T) {
 	}))
 	defer publisher.Close()
 
-	var mu sync.Mutex
-	var clients []keycloakApp
-	keycloak := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		mu.Lock()
-		defer mu.Unlock()
-		switch {
-		case strings.HasSuffix(r.URL.Path, "/token"):
-			io.WriteString(w, `{"access_token":"admin"}`)
-		case r.Method == http.MethodGet && strings.HasSuffix(r.URL.Path, "/clients"):
-			json.NewEncoder(w).Encode(clients)
-		case r.Method == http.MethodPost && strings.HasSuffix(r.URL.Path, "/client-scopes"):
-			w.WriteHeader(http.StatusCreated)
-		case r.Method == http.MethodPost && strings.HasSuffix(r.URL.Path, "/clients"):
-			var app keycloakApp
-			if json.NewDecoder(r.Body).Decode(&app) != nil {
-				w.WriteHeader(http.StatusBadRequest)
-				return
-			}
-			app.ID = app.ClientID
-			clients = append(clients, app)
-			w.WriteHeader(http.StatusCreated)
-		case r.Method == http.MethodPut:
-			for idx := range clients {
-				if strings.HasSuffix(r.URL.Path, "/"+clients[idx].ID) {
-					if json.NewDecoder(r.Body).Decode(&clients[idx]) == nil {
-						w.WriteHeader(http.StatusNoContent)
-						return
-					}
-				}
-			}
-			w.WriteHeader(http.StatusBadRequest)
-		default:
-			w.WriteHeader(http.StatusNotFound)
-		}
-	}))
-	defer keycloak.Close()
+	identity, err := openIdentity(t.TempDir(), configuration{
+		AuthorizationServer: "http://localhost:8080", Registry: "http://localhost:5001", ClientID: "subsoil-browser",
+	}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { identity.db.Close() })
 	svc := &service{
-		identity:             &identity{Issuer: keycloak.URL, admin: keycloak.URL, client: keycloak.Client()},
+		identity:             identity,
 		developmentDiscovery: publisher.URL, localDiscovery: publisher.Client(),
 	}
 	ctx := context.Background()

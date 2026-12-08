@@ -56,7 +56,7 @@ configuration**. Request `repository:<repository>:pull` to open files and
 add `repository:<repository>:push` to publish. Send each action as a separate
 OAuth scope and set `resource` to the registry origin. The starter editor
 uses the equivalent `openid workspace:read` and `workspace:write` scopes.
-Keycloak grants access only to the registered workspace.
+Subsoil grants access only to the registered workspace.
 
 ### Open a work package
 
@@ -72,7 +72,7 @@ files directly from Zot.
 The built-in apps use the [same discovery document](../demo/apps/.well-known/dev.subsoil).
 Serve that document at `https://apps.subsoil.dev/.well-known/dev.subsoil`
 before deploying the hosted stack. The deployment verifies the published list
-and passes it to Subsoil and Keycloak. The `built_in_apps` configuration
+and passes it to the Subsoil binary, which also registers the OAuth clients. The `built_in_apps` configuration
 pins the domain, approved app IDs, and OAuth callbacks. Additional trusted
 browser origins can be set in `registry_browser_origins`.
 
@@ -93,12 +93,17 @@ Set eligible package types and reviewer roles in the repository's
 gate an ID, purpose, title and reviewer roles. The `sharing`, `publishing`
 and `archiving` purposes control the corresponding status changes. Use
 one gate per status and assign its reviewer roles independently. The
-initializer creates the roles and gives the local demo writer the
-Riverside reviewer role.
-For hosted projects, assign the configured reviewer roles in Keycloak
-before reviewers sign in. The identity volume contains the service
-credential and persistent signing key. Keep the volume when upgrading so
-Subsoil can verify decisions it signed.
+demo settings give the writer the Riverside reviewer role. To assign project
+permissions or reviewer roles, set `identity_roles` in the Subsoil configuration.
+Use a verified email address as the key and list its repository scopes and
+reviewer roles as values.
+
+The `identity-state` volume holds accounts, app registrations, OAuth state,
+and signing keys. Keep it with the Zot volume across restarts so workspaces
+and signed approvals remain available. Hosted signup uses the configured SMTP
+relay. Set `SUBSOIL_SMTP_HOST`, `SUBSOIL_SMTP_PORT`, and `SUBSOIL_SMTP_FROM` in
+the hosted Compose environment, plus `SUBSOIL_SMTP_USER` and
+`SUBSOIL_SMTP_PASSWORD` if the relay requires authentication.
 
 ## Prompt for a coding agent
 

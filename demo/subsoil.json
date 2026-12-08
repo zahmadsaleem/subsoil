@@ -1,7 +1,7 @@
 {
   "registry": "http://localhost:5001",
   "registry_upstream": "http://registry:8080",
-  "authorization_server": "http://localhost:8080/realms/subsoil",
+  "authorization_server": "http://localhost:8080",
   "client_id": "subsoil-browser",
   "scopes": [
     "registry:catalog:read",
@@ -24,6 +24,7 @@
     ]
   },
   "registry_browser_origins": ["http://localhost:5080", "https://apps.subsoil.dev"],
+  "identity_roles": {"writer@fixtures.subsoil.invalid": ["review:riverside:sharing"]},
   "approval_policies": [{
     "project": "riverside",
     "repository": "project/model",
@@ -52,6 +53,6 @@
   }],
   "cde": {
     "origin": "http://localhost:5080",
-    "issuer_upstream": "http://keycloak:8080/realms/subsoil"
+    "issuer_upstream": "http://subsoil:5000"
   }
 }

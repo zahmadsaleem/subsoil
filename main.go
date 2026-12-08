@@ -60,6 +60,9 @@ func run(args []string) error {
 	if err != nil {
 		return err
 	}
+	if svc.identity != nil {
+		defer svc.identity.db.Close()
+	}
 	server := &http.Server{
 		Addr:              *listen,
 		Handler:           svc.routes(),

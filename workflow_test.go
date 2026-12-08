@@ -48,7 +48,7 @@ func TestBrowseAndLaunch(t *testing.T) {
 	config := configuration{
 		Registry:            "https://registry.example.test",
 		RegistryUpstream:    upstream.URL,
-		AuthorizationServer: "https://auth.example.test/realms/subsoil",
+		AuthorizationServer: "https://auth.example.test",
 		ClientID:            "subsoil-browser",
 		Scopes:              []string{"repository:project/model:pull"},
 		Applications: []application{{ID: "editor", Name: "Example Editor", LaunchURL: "https://app.example.test/open",

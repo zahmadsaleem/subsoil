@@ -45,9 +45,9 @@ func newCDE(s *service, config cdeConfig) (*cde, error) {
 	}
 	upstream, err := originURL(config.IssuerUpstream, true)
 	public, _ := url.Parse(s.config.AuthorizationServer)
-	if err != nil || upstream.Path == "" || upstream.EscapedPath() != public.EscapedPath() ||
+	if err != nil || upstream.EscapedPath() != public.EscapedPath() ||
 		strings.HasSuffix(upstream.Path, "/") {
-		return nil, errors.New("use the same realm path in the public and internal sign-in addresses")
+		return nil, errors.New("use matching public and internal sign-in paths")
 	}
 	return &cde{
 		s: s, origin: config.Origin, secure: origin.Scheme == "https", issuerUpstream: config.IssuerUpstream,

@@ -15,63 +15,18 @@ services:
       - caddy-data:/data
       - caddy-config:/config
     restart: unless-stopped
-  postgres:
-    image: postgres:17-alpine
-    environment:
-      POSTGRES_DB: keycloak
-      POSTGRES_USER: keycloak
-      POSTGRES_PASSWORD: ${KC_DB_PASSWORD:?Run deploy/configure.py first}
-    volumes:
-      - postgres-data:/var/lib/postgresql/data
-    healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U keycloak -d keycloak"]
-      interval: 5s
-      timeout: 3s
-      retries: 20
-    restart: unless-stopped
-  keycloak:
-    image: ghcr.io/zahmadsaleem/subsoil-keycloak:${SUBSOIL_IMAGE_TAG:?Set SUBSOIL_IMAGE_TAG to a published commit SHA}
-    command: ["start", "--features=docker", "--import-realm"]
-    environment:
-      KC_HOSTNAME: https://${AUTH_HOST:?Run deploy/configure.py first}
-      KC_HOSTNAME_BACKCHANNEL_DYNAMIC: "true"
-      KC_HTTP_ENABLED: "true"
-      KC_PROXY_HEADERS: xforwarded
-      KC_DB: postgres
-      KC_DB_URL: jdbc:postgresql://postgres:5432/keycloak
-      KC_DB_USERNAME: keycloak
-      KC_DB_PASSWORD: ${KC_DB_PASSWORD:?Run deploy/configure.py first}
-      KC_BOOTSTRAP_ADMIN_USERNAME: admin
-      KC_BOOTSTRAP_ADMIN_PASSWORD: ${KC_ADMIN_PASSWORD:?Run deploy/configure.py first}
-    volumes:
-      - ./build/hosted/subsoil-realm.json:/opt/keycloak/data/import/subsoil-realm.json:ro
-    depends_on:
-      postgres: {condition: service_healthy}
-    restart: unless-stopped
-  identity-init:
-    image: python:3.14-slim
-    command: ["python", "/demo/configure-identity.py"]
-    environment:
-      KC_ADMIN_PASSWORD: ${KC_ADMIN_PASSWORD:?Run deploy/configure.py first}
-      SUBSOIL_RELEASE: ${SUBSOIL_IMAGE_TAG:?Set SUBSOIL_IMAGE_TAG to a published commit SHA}
-      SUBSOIL_BUILTIN_APPS_REVISION: ${SUBSOIL_BUILTIN_APPS_REVISION:-}
-    volumes:
-      - ./demo:/demo:ro
-      - ./build/hosted:/settings:ro
-      - identity:/identity
-    depends_on: [keycloak]
   zot-init:
     image: python:3.14-slim
     command: ["python", "/demo/prepare-zot.py"]
     environment:
-      ISSUER_PUBLIC: https://${AUTH_HOST:?Run deploy/configure.py first}/realms/subsoil
+      ISSUER_PUBLIC: https://${AUTH_HOST:?Run deploy/configure.py first}
       FILES_PUBLIC: https://${FILES_HOST:?Run deploy/configure.py first}
       SUBSOIL_RELEASE: ${SUBSOIL_IMAGE_TAG:?Set SUBSOIL_IMAGE_TAG to a published commit SHA}
     volumes:
       - ./demo:/demo:ro
       - zot-config:/config
       - envoy-config:/envoy
-    depends_on: [keycloak]
+    depends_on: [subsoil]
   zot:
     image: ghcr.io/project-zot/zot:v2.1.23
     command: ["serve", "/config/zot.json"]
@@ -98,8 +53,15 @@ services:
     image: ghcr.io/zahmadsaleem/subsoil:${SUBSOIL_IMAGE_TAG:?Set SUBSOIL_IMAGE_TAG to a published commit SHA}
     command: ["serve", "--config", "/etc/subsoil/config.json", "--listen", "0.0.0.0:5000", "--registry-authz-listen", "0.0.0.0:5002"]
     environment:
-      SUBSOIL_REGISTRAR_FILE: /identity/registrar.json
-      SUBSOIL_APPROVAL_FILE: /identity/approval.json
+      SUBSOIL_IDENTITY_STATE: /var/lib/subsoil
+      SUBSOIL_READER_PASSWORD: ${SUBSOIL_READER_PASSWORD:?Run deploy/configure.py first}
+      SUBSOIL_WRITER_PASSWORD: ${SUBSOIL_WRITER_PASSWORD:?Run deploy/configure.py first}
+      SEED_SECRET: ${SEED_SECRET:?Run deploy/configure.py first}
+      SUBSOIL_SMTP_HOST: ${SUBSOIL_SMTP_HOST:-}
+      SUBSOIL_SMTP_PORT: ${SUBSOIL_SMTP_PORT:-}
+      SUBSOIL_SMTP_FROM: ${SUBSOIL_SMTP_FROM:-}
+      SUBSOIL_SMTP_USER: ${SUBSOIL_SMTP_USER:-}
+      SUBSOIL_SMTP_PASSWORD: ${SUBSOIL_SMTP_PASSWORD:-}
       SUBSOIL_BUILTIN_APPS_FILE: /etc/subsoil/app-discovery.json
       SUBSOIL_BUILTIN_APPS_REVISION: ${SUBSOIL_BUILTIN_APPS_REVISION:-}
     volumes:
@@ -109,9 +71,7 @@ services:
         target: /etc/subsoil/app-discovery.json
         read_only: true
         bind: {create_host_path: false}
-      - identity:/identity:ro
-    depends_on:
-      identity-init: {condition: service_completed_successfully}
+      - identity-state:/var/lib/subsoil
     restart: unless-stopped
   seed:
     image: python:3.14-slim
@@ -123,11 +83,10 @@ services:
       - ./demo:/demo:ro
     depends_on: [registry, subsoil]
 volumes:
-  identity:
+  identity-state:
   envoy-config:
   caddy-data:
   caddy-config:
-  postgres-data:
   zot-config:
   zot-data:
 networks:

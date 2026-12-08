@@ -2,8 +2,8 @@
 
 Subsoil is an example common data environment (CDE) built on an OCI registry.
 Browse project files and their versions, open a version in an independent app,
-and publish revisions directly to Zot. Keycloak handles sign-in and issues
-repository access tokens.
+and publish revisions directly to Zot. The Subsoil binary also handles sign-in
+and issues repository access tokens using Ory Fosite.
 
 OCI defines the packaging and delivery specifications. Tools such as ORAS and
 other compatible clients and registries can participate independently of Subsoil
